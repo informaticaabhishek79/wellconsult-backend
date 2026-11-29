@@ -15,6 +15,7 @@ import notificationsRoutes from './modules/notifications/notifications.routes';
 import adminRoutes         from './modules/admin/admin.routes';
 import onboardingRoutes    from './modules/onboarding/onboarding.routes';
 import patientsRoutes      from './modules/patients/patients.routes';
+import patientRecordsRoutes from './modules/patients/records.routes';
 import consultationsRoutes from './modules/consultations/consultations.routes';
 import prescriptionsRoutes from './modules/prescriptions/prescriptions.routes';
 import reviewsRoutes from './modules/reviews/reviews.routes';
@@ -67,6 +68,7 @@ app.use(`${base}/admin/console`, consoleRoutes);
 app.use(`${base}/content`, publicContentRouter);
 app.use(`${base}/admin`,         adminRoutes);
 app.use(`${base}/onboarding`,    onboardingRoutes);
+app.use(`${base}/patients/me/records`, patientRecordsRoutes); // health records & uploads (the app has always called this path)
 app.use(`${base}/patients`,      patientsRoutes);
 app.use(`${base}/consultations`, consultationsRoutes);
 app.use(`${base}/prescriptions`, prescriptionsRoutes);

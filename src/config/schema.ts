@@ -283,6 +283,7 @@ const STATEMENTS = [
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_ref TEXT`,
   // Credential renewal: when a doctor's registration / practice licence must be renewed.
   `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS license_valid_until DATE`,
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS gender TEXT`, // optional; patients may filter by it
   // Ticket ownership, team, resolution
   `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS owner_id UUID`,
   `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT 'support'`,

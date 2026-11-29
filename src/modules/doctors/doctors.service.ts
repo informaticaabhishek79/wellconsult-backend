@@ -3,20 +3,39 @@ import { AppError } from '../../middleware/errorHandler';
 import { getPagination } from '../../utils/pagination';
 import { Request } from 'express';
 
+/** The doctor's next open slot in the coming 14 days, as India-time text 'YYYY-MM-DDTHH:MI', or NULL. */
+const NEXT_SLOT_SQL = `(
+  SELECT to_char(dd.day + da.slot_start, 'YYYY-MM-DD"T"HH24:MI')
+  FROM generate_series((NOW() AT TIME ZONE 'Asia/Kolkata')::date, (NOW() AT TIME ZONE 'Asia/Kolkata')::date + 13, INTERVAL '1 day') AS dd(day)
+  JOIN doctor_availability da ON da.doctor_id = d.id AND da.is_active = TRUE AND da.day_of_week = EXTRACT(DOW FROM dd.day)::int
+  WHERE (dd.day + da.slot_start) > (NOW() AT TIME ZONE 'Asia/Kolkata')
+    AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.doctor_id = d.id AND a.appt_date = dd.day::date AND a.appt_time = da.slot_start
+                      AND a.status NOT IN ('cancelled','no_show') AND NOT (a.status = 'pending_payment' AND a.hold_expires_at < NOW()))
+    AND NOT EXISTS (SELECT 1 FROM doctor_time_off o WHERE o.doctor_id = d.id AND o.off_date = dd.day::date
+                      AND (o.from_time IS NULL OR (da.slot_start >= o.from_time AND da.slot_start < o.to_time)))
+  ORDER BY 1 LIMIT 1)`;
+
 export const DoctorsService = {
   async search(req: Request) {
     const { page, limit, offset } = getPagination(req);
-    const { medical_system, city, consult_type, language, min_rating, max_fee, experience_min, sort } = req.query;
+    const { medical_system, city, consult_type, language, min_rating, max_fee, experience_min, sort, q, specialization, gender, available } = req.query as Record<string, string | undefined>;
 
-    const conditions: string[] = ['u.is_active = TRUE'];
+    // Only doctors who can actually be booked are listed.
+    const conditions: string[] = ['u.is_active = TRUE', `d.profile_status = 'verified'`];
     const params: unknown[] = [];
     let p = 1;
 
     if (medical_system) { conditions.push(`d.medical_system = $${p++}`); params.push(medical_system); }
     if (city)           { conditions.push(`d.city ILIKE $${p++}`);        params.push(`%${city}%`); }
-    if (language)       { conditions.push(`$${p++} = ANY(d.languages)`);  params.push(language); }
+    if (language)       { conditions.push(`EXISTS (SELECT 1 FROM unnest(d.languages) l WHERE l ILIKE $${p++})`); params.push(language); }
     if (min_rating)     { conditions.push(`d.avg_rating >= $${p++}`);     params.push(Number(min_rating)); }
     if (experience_min) { conditions.push(`d.experience_years >= $${p++}`); params.push(Number(experience_min)); }
+    if (gender && ['male', 'female', 'other'].includes(gender)) { conditions.push(`d.gender = $${p++}`); params.push(gender); }
+    if (specialization) { conditions.push(`d.specialization ILIKE $${p++}`); params.push(`%${specialization}%`); }
+    if (q && q.trim()) {
+      conditions.push(`(u.full_name ILIKE $${p} OR d.specialization ILIKE $${p} OR d.degree ILIKE $${p} OR d.medical_system ILIKE $${p} OR d.city ILIKE $${p} OR d.bio ILIKE $${p})`);
+      params.push(`%${q.trim().slice(0, 80)}%`); p++;
+    }
     if (max_fee) {
       conditions.push(`EXISTS (SELECT 1 FROM consultation_fees cf WHERE cf.doctor_id = d.id AND cf.fee_amount <= $${p++})`);
       params.push(Number(max_fee));
@@ -27,42 +46,49 @@ export const DoctorsService = {
     }
 
     const orderMap: Record<string, string> = {
-      rating: 'd.avg_rating DESC NULLS LAST',
-      fee_asc: 'min_fee ASC',
-      fee_desc: 'min_fee DESC',
-      experience: 'd.experience_years DESC',
+      rating: 'avg_rating DESC NULLS LAST, total_reviews DESC NULLS LAST',
+      fee_asc: 'min_fee ASC NULLS LAST',
+      fee_desc: 'min_fee DESC NULLS LAST',
+      experience: 'experience_years DESC NULLS LAST',
+      soonest: 'next_slot ASC NULLS LAST',
     };
-    const orderBy = orderMap[sort as string] || 'd.avg_rating DESC NULLS LAST';
+    const orderBy = orderMap[sort as string] || 'avg_rating DESC NULLS LAST, total_reviews DESC NULLS LAST';
 
-    const where = conditions.join(' AND ');
+    // Availability window, measured in India time.
+    const availWhere = available === 'today' ? `WHERE left(next_slot, 10)::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date`
+      : available === 'tomorrow' ? `WHERE left(next_slot, 10)::date <= (NOW() AT TIME ZONE 'Asia/Kolkata')::date + 1`
+      : available === 'week' ? `WHERE next_slot IS NOT NULL` : '';
 
-    const [{ count }] = await query<{ count: string }>(
-      `SELECT COUNT(*)::int AS count FROM doctors d JOIN users u ON u.id = d.user_id WHERE ${where}`,
-      params
-    );
-
-    const rows = await query(
-      `SELECT d.id, u.full_name, u.avatar_url, d.medical_system, d.degree,
-              d.specialization, d.experience_years, d.city, d.languages,
-              d.avg_rating, d.total_reviews,
-              ARRAY_AGG(DISTINCT cf.consult_type) FILTER (WHERE cf.consult_type IS NOT NULL) AS consult_types,
-              MIN(cf.fee_amount) AS min_fee
-       FROM doctors d
-       JOIN users u ON u.id = d.user_id
-       LEFT JOIN consultation_fees cf ON cf.doctor_id = d.id
-       WHERE ${where}
-       GROUP BY d.id, u.full_name, u.avatar_url
+    const rows = await query<any>(
+      `SELECT *, COUNT(*) OVER()::int AS total_count FROM (
+         SELECT d.id, u.full_name, u.avatar_url, d.medical_system, d.degree, d.gender,
+                d.specialization, d.experience_years, d.city, d.languages, d.bio,
+                d.avg_rating, d.total_reviews, d.profile_status, d.reg_body,
+                (SELECT ARRAY_AGG(DISTINCT cf.consult_type) FROM consultation_fees cf WHERE cf.doctor_id = d.id) AS consult_types,
+                (SELECT MIN(cf.fee_amount) FROM consultation_fees cf WHERE cf.doctor_id = d.id) AS min_fee,
+                (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
+                ${NEXT_SLOT_SQL} AS next_slot
+         FROM doctors d
+         JOIN users u ON u.id = d.user_id
+         WHERE ${conditions.join(' AND ')}
+       ) x ${availWhere}
        ORDER BY ${orderBy}
        LIMIT $${p++} OFFSET $${p++}`,
       [...params, limit, offset]
     );
-
-    return { rows, total: parseInt(count, 10), page, limit };
+    const total = rows[0]?.total_count ?? 0;
+    if (!rows.length && offset > 0) {
+      const [c] = await query<any>(`SELECT COUNT(*)::int AS n FROM (SELECT ${NEXT_SLOT_SQL} AS next_slot FROM doctors d JOIN users u ON u.id = d.user_id WHERE ${conditions.join(' AND ')}) x ${availWhere}`, params);
+      return { rows, total: c?.n ?? 0, page, limit };
+    }
+    return { rows: rows.map(({ total_count, ...r }) => r), total, page, limit };
   },
 
   async getById(doctorId: string) {
     const doctor = await queryOne(
       `SELECT d.*, u.full_name, u.email, u.avatar_url,
+              (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
+              ${NEXT_SLOT_SQL} AS next_slot,
               ARRAY_AGG(DISTINCT cf.consult_type) AS consult_types,
               JSON_AGG(DISTINCT jsonb_build_object('type', cf.consult_type, 'fee', cf.fee_amount)) AS fees
        FROM doctors d
@@ -108,13 +134,14 @@ export const DoctorsService = {
   },
 
   async updateProfile(doctorId: string, body: Record<string, unknown>) {
-    const { bio, specialization, city, languages, experience_years, medical_system, degree, reg_number, reg_body, consult_types } = body;
+    const { bio, specialization, city, languages, experience_years, medical_system, degree, reg_number, reg_body, consult_types, gender } = body;
+    const g = ['male', 'female', 'other'].includes(String(gender)) ? String(gender) : gender === '' ? '' : null;
     await query(
       `UPDATE doctors SET bio=$1, specialization=$2, city=$3, languages=$4,
        experience_years=$5, medical_system=COALESCE($6, medical_system),
        degree=COALESCE($7, degree), reg_number=COALESCE($8, reg_number),
-       reg_body=COALESCE($9, reg_body), updated_at=NOW() WHERE id=$10`,
-      [bio, specialization, city, languages, experience_years, medical_system, degree, reg_number, reg_body, doctorId]
+       reg_body=COALESCE($9, reg_body), gender=CASE WHEN $11::text IS NULL THEN gender ELSE NULLIF($11::text, '') END, updated_at=NOW() WHERE id=$10`,
+      [bio, specialization, city, languages, experience_years, medical_system, degree, reg_number, reg_body, doctorId, g]
     );
     return this.getMyProfile(doctorId);
   },
@@ -145,6 +172,8 @@ export const DoctorsService = {
     const { query, queryOne } = await import('../../config/database');
     const doctor = await queryOne(
       `SELECT d.*, u.full_name, u.email, u.avatar_url,
+              (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
+              ${NEXT_SLOT_SQL} AS next_slot,
               ARRAY_AGG(DISTINCT cf.consult_type) FILTER (WHERE cf.consult_type IS NOT NULL) AS consult_types,
               JSON_AGG(DISTINCT jsonb_build_object('type', cf.consult_type, 'fee', cf.fee_amount)) FILTER (WHERE cf.consult_type IS NOT NULL) AS fees
        FROM doctors d

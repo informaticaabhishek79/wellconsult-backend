@@ -19,7 +19,14 @@ router.post('/', authenticate, authorize('patient'), async (req, res, next) => {
 
 router.get('/:id', authenticate, async (req, res, next) => {
   try {
-sendSuccess(res, await AppointmentsService.getById(req.params.id));
+    const appt: any = await AppointmentsService.getById(req.params.id);
+    // Only the patient (or the family member acting for them), the doctor, or staff may see it.
+    const u = req.user!;
+    const mine = u.role === 'admin'
+      || (u.role === 'doctor' && !!(await query('SELECT 1 FROM doctors WHERE id=$1 AND user_id=$2', [appt.doctor_id, u.sub]))[0])
+      || (u.role === 'patient' && !!(await query('SELECT 1 FROM patients WHERE id=$1 AND user_id=$2', [appt.patient_id, u.sub]))[0]);
+    if (!mine) throw new AppError(404, 'NOT_FOUND', 'Appointment not found.');
+    sendSuccess(res, appt);
   } catch (e) { next(e); }
 });
 
