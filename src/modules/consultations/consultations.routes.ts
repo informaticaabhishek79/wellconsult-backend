@@ -13,9 +13,23 @@ router.use('/questions', questionsRoutes);
 
 router.use(authenticate);
 
+/** The appointment behind a consultation or appointment id, if this user may see it (its patient, its doctor, or staff). */
+async function accessible(id: string, user: any) {
+  const a = await queryOne<{ id: string; doctor_id: string; patient_id: string }>(
+    `SELECT a.id, a.doctor_id, a.patient_id FROM appointments a
+     LEFT JOIN consultations c ON c.appointment_id = a.id
+     WHERE a.id::text = $1 OR c.id::text = $1 LIMIT 1`, [id]);
+  if (!a) throw new AppError(404, 'NOT_FOUND', 'Consultation not found.');
+  if (user.role === 'admin') return a;
+  if (user.role === 'doctor' && String(a.doctor_id) === String(user.doctorId)) return a;
+  if (user.role === 'patient' && (await queryOne('SELECT 1 FROM patients WHERE id=$1 AND user_id=$2', [a.patient_id, user.sub]))) return a;
+  throw new AppError(404, 'NOT_FOUND', 'Consultation not found.');
+}
+
 // GET /consultations/:id
 router.get('/:id', async (req, res, next) => {
   try {
+    const own = await accessible(req.params.id, req.user);
     const c = await queryOne(
       `SELECT c.*, u.full_name AS patient_name, du.full_name AS doctor_name
        FROM consultations c
@@ -23,8 +37,8 @@ router.get('/:id', async (req, res, next) => {
        JOIN users u ON u.id = p.user_id
        JOIN doctors d ON d.id = c.doctor_id
        JOIN users du ON du.id = d.user_id
-       WHERE c.id=$1`,
-      [req.params.id]
+       WHERE c.id::text=$1 OR c.appointment_id=$2`,
+      [req.params.id, own.id]
     );
     // Try appointment lookup if not found as consultation id
     if (!c) {
@@ -50,6 +64,7 @@ router.get('/:id', async (req, res, next) => {
 // PUT /consultations/:id/notes (doctor only)
 router.put('/:id/notes', authorize('doctor'), async (req, res, next) => {
   try {
+    await accessible(req.params.id, req.user);
     const { clinical_notes, diagnosis, follow_up_notes, follow_up_days } = req.body;
     // Find or create consultation from appointment
     let c = await queryOne<{ id: string }>(
