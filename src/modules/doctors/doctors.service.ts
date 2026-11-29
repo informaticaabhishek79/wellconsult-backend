@@ -64,7 +64,7 @@ export const DoctorsService = {
          SELECT d.id, u.full_name, u.avatar_url, d.medical_system, d.degree, d.gender,
                 d.specialization, d.experience_years, d.city, d.languages, d.bio,
                 d.avg_rating, d.total_reviews, d.profile_status, d.reg_body,
-                (SELECT ARRAY_AGG(DISTINCT cf.consult_type) FROM consultation_fees cf WHERE cf.doctor_id = d.id) AS consult_types,
+                (SELECT ARRAY_AGG(DISTINCT cf.consult_type::text) FROM consultation_fees cf WHERE cf.doctor_id = d.id) AS consult_types,
                 (SELECT MIN(cf.fee_amount) FROM consultation_fees cf WHERE cf.doctor_id = d.id) AS min_fee,
                 (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
                 ${NEXT_SLOT_SQL} AS next_slot
@@ -89,7 +89,7 @@ export const DoctorsService = {
       `SELECT d.*, u.full_name, u.email, u.avatar_url,
               (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
               ${NEXT_SLOT_SQL} AS next_slot,
-              ARRAY_AGG(DISTINCT cf.consult_type) AS consult_types,
+              ARRAY_AGG(DISTINCT cf.consult_type::text) AS consult_types,
               JSON_AGG(DISTINCT jsonb_build_object('type', cf.consult_type, 'fee', cf.fee_amount)) AS fees
        FROM doctors d
        JOIN users u ON u.id = d.user_id
@@ -174,7 +174,7 @@ export const DoctorsService = {
       `SELECT d.*, u.full_name, u.email, u.avatar_url,
               (SELECT COUNT(DISTINCT a.patient_id)::int FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') AS patients_count,
               ${NEXT_SLOT_SQL} AS next_slot,
-              ARRAY_AGG(DISTINCT cf.consult_type) FILTER (WHERE cf.consult_type IS NOT NULL) AS consult_types,
+              ARRAY_AGG(DISTINCT cf.consult_type::text) FILTER (WHERE cf.consult_type IS NOT NULL) AS consult_types,
               JSON_AGG(DISTINCT jsonb_build_object('type', cf.consult_type, 'fee', cf.fee_amount)) FILTER (WHERE cf.consult_type IS NOT NULL) AS fees
        FROM doctors d
        JOIN users u ON u.id = d.user_id
