@@ -93,3 +93,12 @@ export async function notifyNewQuestion(p: { doctorPhone?: string; patientName: 
 export async function notifyQuestionAnswered(p: { patientPhone?: string; doctorName: string }) {
   await sendNotification(p.patientPhone, `Deemona Doctors: Dr. ${p.doctorName} answered your question.\n\nView in Deemona Doctors -> Ask a Doctor.`);
 }
+
+/* Admin Notification Centre helpers. SMS sends free text; WhatsApp is template-only on the
+   current Twilio sandbox, so free-text broadcasts are not possible there yet. */
+export const smsConfigured = !!(TWILIO_SID && TWILIO_TOKEN && TWILIO_FROM);
+export const whatsappMode: 'none' | 'sandbox' | 'live' = !TWILIO_SID || !TWILIO_TOKEN ? 'none' : (process.env.TWILIO_WHATSAPP ? 'live' : 'sandbox');
+export async function sendSmsDirect(phone: string, message: string) {
+  const cleaned = phone.replace(/\s/g, '').startsWith('+') ? phone.replace(/\s/g, '') : `+91${phone.replace(/\D/g, '')}`;
+  await twilioRequest(cleaned, message, 'sms');
+}

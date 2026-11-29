@@ -8,6 +8,7 @@ export const registerSchema = z.object({
     password:  z.string().min(8).regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])/,
       'Password must have uppercase, lowercase, number, and special character.'),
     role:      z.enum(['patient', 'doctor', 'agent']),
+    ref:       z.string().max(40).optional(),
   }),
 });
 

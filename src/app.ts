@@ -37,6 +37,7 @@ import subscriptionRoutes from './modules/subscriptions/subscriptions.routes';
 import paymentRoutes from './modules/payments/payments.routes';
 import agoraRoutes from './modules/agora/agora.routes';
 import adminDoctorsRoutes from './modules/admin/doctors.routes';
+import consoleRoutes, { publicContentRouter } from './modules/admin/console.routes';
 
 const app = express();
 app.set('trust proxy', 1); // Trust Render's proxy
@@ -62,6 +63,8 @@ app.use(`${base}/auth`,          authRoutes);
 app.use(`${base}/doctors`,       doctorsRoutes);
 app.use(`${base}/appointments`,  appointmentsRoutes);
 app.use(`${base}/notifications`, notificationsRoutes);
+app.use(`${base}/admin/console`, consoleRoutes);
+app.use(`${base}/content`, publicContentRouter);
 app.use(`${base}/admin`,         adminRoutes);
 app.use(`${base}/onboarding`,    onboardingRoutes);
 app.use(`${base}/patients`,      patientsRoutes);

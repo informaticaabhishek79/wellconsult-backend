@@ -302,7 +302,10 @@ SAFETY: you are not a doctor and don't replace one; say so briefly when giving g
 
 /* ── main loop ────────────────────────────────────────────────────────── */
 
-export async function runVeda(userId: string, role: string, rawMessages: any[], lang?: string): Promise<AgentResult> {
+/** Filled in while Veda runs, so the admin console can monitor usage and cost. */
+export type VedaMeter = { model?: string; input: number; output: number; tools: string[] };
+
+export async function runVeda(userId: string, role: string, rawMessages: any[], lang?: string, meter?: VedaMeter): Promise<AgentResult> {
   if (!process.env.ANTHROPIC_API_KEY) {
     logger.error('Veda: ANTHROPIC_API_KEY is not set');
     throw new AppError(503, 'AI_UNAVAILABLE', 'Veda is not configured yet.');
@@ -345,7 +348,9 @@ export async function runVeda(userId: string, role: string, rawMessages: any[], 
       throw new AppError(503, 'AI_UNAVAILABLE', 'Veda is temporarily unavailable.');
     }
 
+    if (meter) { meter.model = model; meter.input += resp.usage?.input_tokens || 0; meter.output += resp.usage?.output_tokens || 0; }
     const toolUses = (resp.content || []).filter((b: any) => b.type === 'tool_use');
+    if (meter) for (const tu of toolUses) if (!meter.tools.includes(tu.name)) meter.tools.push(tu.name);
     if (resp.stop_reason !== 'tool_use' || !toolUses.length) {
       const text = (resp.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').trim();
       return { text: text || "I'm sorry, I couldn't process that. Please try again.", cards, steps };

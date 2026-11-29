@@ -1,11 +1,22 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from './auth.service';
 import { sendSuccess, sendCreated, sendError } from '../../utils/apiResponse';
+import { query } from '../../config/database';
+
+/* Signup attribution for Marketing & Referrals: an agent code or a campaign code. Best effort. */
+async function attribute(userId: string, ref?: string) {
+  const code = String(ref || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
+  if (!code) return;
+  await query('UPDATE users SET signup_ref=$1 WHERE id=$2', [code, userId]).catch(() => {});
+  await query(`INSERT INTO agent_referrals (agent_id, referred_user_id)
+               SELECT id, $2 FROM marketing_agents WHERE UPPER(agent_code)=$1 AND profile_status='active' LIMIT 1`, [code, userId]).catch(() => {});
+}
 
 export const AuthController = {
   async register(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await AuthService.register(req.body);
+      attribute(data.user_id, req.body?.ref).catch(() => {});
       sendCreated(res, { ...data, message: 'OTP sent to registered email.' });
     } catch (e) { next(e); }
   },

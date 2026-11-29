@@ -2,6 +2,14 @@ import { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
 import { sendError } from '../utils/apiResponse';
 import { env } from '../config/env';
+import { query } from '../config/database';
+
+/* 5xx errors are kept for the admin console's System Monitoring. Never blocks the response. */
+function recordError(req: Request, status: number, code: string, message: string) {
+  query('INSERT INTO api_errors (method, path, status, code, message, user_id) VALUES ($1,$2,$3,$4,$5,$6)',
+    [req.method, (req.baseUrl + req.path).replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id').replace(/\/\d+(?=\/|$)/g, '/:n').slice(0, 200), status, code, String(message || '').slice(0, 500), (req as any).user?.sub || null])
+    .catch(() => {});
+}
 
 export class AppError extends Error {
   constructor(
@@ -18,11 +26,12 @@ export class AppError extends Error {
 
 export function errorHandler(
   err: Error,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction
 ): void {
   if (err instanceof AppError) {
+    if (err.statusCode >= 500) recordError(req, err.statusCode, err.code, err.message);
     sendError(res, err.statusCode, err.code, err.message, err.details);
     return;
   }
@@ -33,6 +42,7 @@ export function errorHandler(
     return;
   }
 
+  recordError(req, 500, 'INTERNAL_ERROR', err.message);
   logger.error('Unhandled error', {
     message: err.message,
     stack:   env.NODE_ENV === 'development' ? err.stack : undefined,

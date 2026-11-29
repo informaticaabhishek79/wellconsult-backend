@@ -5,7 +5,16 @@ import { AppError } from '../../middleware/errorHandler';
 import Anthropic from '@anthropic-ai/sdk';
 import rateLimit from 'express-rate-limit';
 import { authorize } from '../../middleware/authorize';
-import { runVeda, confirmProposal } from './veda.agent';
+import { runVeda, confirmProposal, VedaMeter } from './veda.agent';
+import { query } from '../../config/database';
+
+/* Usage record for the admin console's Veda monitoring. Never blocks the reply. */
+function recordUsage(r: { userId?: string; endpoint: string; model?: string; ok: boolean; error?: string; emergency?: boolean; reason?: string; tools?: string[]; input?: number; output?: number; ms: number }) {
+  query(`INSERT INTO veda_usage (user_id, endpoint, model, ok, error, emergency, emergency_reason, tools, input_tokens, output_tokens, latency_ms)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [r.userId || null, r.endpoint, r.model || null, r.ok, r.error ? r.error.slice(0, 500) : null, !!r.emergency, r.reason ? r.reason.slice(0, 300) : null,
+     (r.tools || []).join(','), r.input || 0, r.output || 0, r.ms]).catch(() => {});
+}
 
 const router = Router();
 
@@ -37,6 +46,7 @@ RULES:
 - Communicate in English or Hindi as patient prefers`;
 
 router.post('/chat', authenticate, async (req, res, next) => {
+  const t0 = Date.now();
   try {
     const { messages } = req.body;
     if (!messages || !Array.isArray(messages)) {
@@ -55,8 +65,10 @@ router.post('/chat', authenticate, async (req, res, next) => {
     });
 
     const text = response.content[0].type === 'text' ? response.content[0].text : '';
+    recordUsage({ userId: req.user?.sub, endpoint: 'chat', model: 'claude-haiku-4-5-20251001', ok: true, input: (response as any).usage?.input_tokens, output: (response as any).usage?.output_tokens, ms: Date.now() - t0 });
     sendSuccess(res, { text });
   } catch (e: any) {
+    if (!(e instanceof AppError)) recordUsage({ userId: req.user?.sub, endpoint: 'chat', ok: false, error: e?.message || 'error', ms: Date.now() - t0 });
     next(e);
   }
 });
@@ -74,8 +86,17 @@ router.post('/agent', authenticate, agentLimiter, async (req, res, next) => {
     if (!Array.isArray(messages) || messages.length === 0) {
       throw new AppError(400, 'MISSING_FIELDS', 'messages array required.');
     }
-    const result = await runVeda(req.user!.sub, req.user!.role, messages, lang === 'hi' ? 'hi' : 'en');
-    sendSuccess(res, result);
+    const meter: VedaMeter = { input: 0, output: 0, tools: [] };
+    const t0 = Date.now();
+    try {
+      const result = await runVeda(req.user!.sub, req.user!.role, messages, lang === 'hi' ? 'hi' : 'en', meter);
+      const em: any = (result.cards || []).find((c: any) => c.type === 'emergency');
+      recordUsage({ userId: req.user!.sub, endpoint: 'agent', model: meter.model, ok: true, emergency: !!em, reason: em?.reason, tools: meter.tools, input: meter.input, output: meter.output, ms: Date.now() - t0 });
+      sendSuccess(res, result);
+    } catch (err: any) {
+      if (err?.statusCode !== 400) recordUsage({ userId: req.user!.sub, endpoint: 'agent', model: meter.model, ok: false, error: err?.message || 'error', tools: meter.tools, input: meter.input, output: meter.output, ms: Date.now() - t0 });
+      throw err;
+    }
   } catch (e) { next(e); }
 });
 

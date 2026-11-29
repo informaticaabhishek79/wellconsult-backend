@@ -275,6 +275,114 @@ const STATEMENTS = [
      page TEXT,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  /* ── Admin console: staff types, ticketing, monitoring ── */
+  // Staff type for admin logins. Existing admins become super admins.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_role TEXT`,
+  `UPDATE users SET staff_role='super_admin' WHERE role='admin' AND staff_role IS NULL`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS deactivated_reason TEXT`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_ref TEXT`,
+  // Credential renewal: when a doctor's registration / practice licence must be renewed.
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS license_valid_until DATE`,
+  // Ticket ownership, team, resolution
+  `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS owner_id UUID`,
+  `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT 'support'`,
+  `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS resolution TEXT`,
+  `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS resolution_code TEXT`,
+  `ALTER TABLE complaints ADD COLUMN IF NOT EXISTS escalated BOOLEAN NOT NULL DEFAULT FALSE`,
+  `UPDATE complaints SET team='clinical' WHERE category IN ('doctor','prescription') AND team='support' AND NOT EXISTS (SELECT 1 FROM platform_settings WHERE key='tickets_backfilled')`,
+  `UPDATE complaints SET team='finance' WHERE category IN ('payment','refund') AND team='support' AND NOT EXISTS (SELECT 1 FROM platform_settings WHERE key='tickets_backfilled')`,
+  `INSERT INTO platform_settings (key, value) VALUES ('tickets_backfilled', 'true') ON CONFLICT (key) DO NOTHING`,
+  `ALTER TABLE complaint_messages ADD COLUMN IF NOT EXISTS is_internal BOOLEAN NOT NULL DEFAULT FALSE`,
+  `CREATE TABLE IF NOT EXISTS complaint_events (
+     id BIGSERIAL PRIMARY KEY,
+     complaint_id BIGINT NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+     actor_id UUID,
+     actor_role TEXT,
+     action TEXT NOT NULL,
+     from_value TEXT,
+     to_value TEXT,
+     note TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS complaint_events_c_idx ON complaint_events (complaint_id, id)`,
+  // Every staff action (and every clinical-record view) is recorded here.
+  `CREATE TABLE IF NOT EXISTS staff_audit (
+     id BIGSERIAL PRIMARY KEY,
+     actor_id UUID NOT NULL,
+     staff_role TEXT,
+     action TEXT NOT NULL,
+     resource_type TEXT,
+     resource_id TEXT,
+     reason TEXT,
+     detail JSONB,
+     ip TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS staff_audit_created_idx ON staff_audit (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS veda_usage (
+     id BIGSERIAL PRIMARY KEY,
+     user_id UUID,
+     endpoint TEXT NOT NULL,
+     model TEXT,
+     ok BOOLEAN NOT NULL,
+     error TEXT,
+     emergency BOOLEAN NOT NULL DEFAULT FALSE,
+     emergency_reason TEXT,
+     tools TEXT,
+     input_tokens INT NOT NULL DEFAULT 0,
+     output_tokens INT NOT NULL DEFAULT 0,
+     latency_ms INT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS veda_usage_created_idx ON veda_usage (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS api_errors (
+     id BIGSERIAL PRIMARY KEY,
+     method TEXT, path TEXT, status INT, code TEXT, message TEXT,
+     user_id UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS api_errors_created_idx ON api_errors (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS content_items (
+     id BIGSERIAL PRIMARY KEY,
+     kind TEXT NOT NULL,
+     title TEXT NOT NULL,
+     body TEXT,
+     image_url TEXT,
+     link_url TEXT,
+     audience TEXT NOT NULL DEFAULT 'all',
+     tags TEXT,
+     is_published BOOLEAN NOT NULL DEFAULT FALSE,
+     reviewed_by UUID,
+     reviewed_at TIMESTAMPTZ,
+     sort_order INT NOT NULL DEFAULT 0,
+     created_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS notification_broadcasts (
+     id BIGSERIAL PRIMARY KEY,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL,
+     audience TEXT NOT NULL,
+     channels TEXT NOT NULL,
+     recipients INT NOT NULL DEFAULT 0,
+     results JSONB,
+     sent_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS marketing_campaigns (
+     id BIGSERIAL PRIMARY KEY,
+     name TEXT NOT NULL,
+     code TEXT NOT NULL UNIQUE,
+     channel TEXT,
+     start_date DATE,
+     end_date DATE,
+     budget_paise BIGINT NOT NULL DEFAULT 0,
+     status TEXT NOT NULL DEFAULT 'active',
+     notes TEXT,
+     created_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 export async function ensureSchema() {

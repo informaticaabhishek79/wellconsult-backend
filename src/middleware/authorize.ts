@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { sendError } from '../utils/apiResponse';
+import { checkLegacyAdmin } from './staff';
 
 type Role = 'patient' | 'doctor' | 'admin';
 
@@ -20,6 +21,13 @@ export function authorize(...roles: Role[]) {
       );
       return;
     }
+    // Admin logins are staff: each staff type only reaches its own modules.
+    if (req.user.role === 'admin') {
+      checkLegacyAdmin(req)
+        .then(err => err ? sendError(res, 403, 'FORBIDDEN', err) : next())
+        .catch(next);
+      return;
+    }
     next();
   };
 }
@@ -32,7 +40,6 @@ export function ownsResource(paramKey: string, userField: 'patientId' | 'doctorI
   return (req: Request, res: Response, next: NextFunction): void => {
     const resourceId = req.params[paramKey];
     const userId     = req.user?.[userField];
-    if (req.user?.role === 'admin') { next(); return; } // admins bypass
     if (!userId || userId !== resourceId) {
       sendError(res, 403, 'FORBIDDEN', 'You do not have access to this resource.');
       return;
