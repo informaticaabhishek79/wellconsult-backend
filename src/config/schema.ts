@@ -391,7 +391,33 @@ export async function ensureSchema() {
     try { await query(sql); }
     catch (e: any) { logger.error('Schema step failed', { sql: sql.slice(0, 80), error: e?.message }); }
   }
+  await allowPaymentStatuses();
   logger.info('Schema check complete');
+}
+
+/** Every payment state the billing code writes. */
+const PAYMENT_STATES = ['pending', 'created', 'captured', 'paid', 'failed', 'refunded', 'partially_refunded', 'not_required',
+  'unpaid', 'expired', 'not_charged', 'refund_pending', 'refund_failed'];
+
+/**
+ * Older databases store payments.status / appointments.payment_status as a Postgres enum that predates
+ * free bookings and refunds, so writes like 'not_required' fail. Add any missing values (one statement each,
+ * outside a transaction, as Postgres requires). Text columns need nothing.
+ */
+async function allowPaymentStatuses() {
+  try {
+    const types = await query<{ udt_name: string }>(
+      `SELECT DISTINCT udt_name FROM information_schema.columns
+       WHERE data_type = 'USER-DEFINED' AND table_schema = current_schema()
+         AND ((table_name = 'payments' AND column_name = 'status') OR (table_name = 'appointments' AND column_name = 'payment_status'))`);
+    for (const { udt_name } of types) {
+      if (!/^[a-z_][a-z0-9_]*$/.test(udt_name)) continue;
+      for (const v of PAYMENT_STATES) {
+        try { await query(`ALTER TYPE ${udt_name} ADD VALUE IF NOT EXISTS '${v}'`); }
+        catch (e: any) { logger.error('Could not add payment state', { type: udt_name, value: v, error: e?.message }); }
+      }
+    }
+  } catch (e: any) { logger.error('Payment state check failed', { error: e?.message }); }
 }
 
 /** Commission the doctor is currently offered: their override, else the platform default. */
