@@ -115,7 +115,7 @@ router.delete('/:id', authenticate, authorize('patient'), async (req, res, next)
 router.get('/patient/:patientId', authenticate, authorize('doctor'), async (req, res, next) => {
   try {
     const [appt] = await query(
-      `SELECT id FROM appointments a
+      `SELECT a.id FROM appointments a
        JOIN patients p ON p.id = a.patient_id
        WHERE a.doctor_id=$1 AND p.id=$2 LIMIT 1`,
       [req.user!.doctorId, req.params.patientId]
