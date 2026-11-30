@@ -12,6 +12,9 @@ import { AppError } from '../../middleware/errorHandler';
 const router = Router();
 router.use(authenticate, authorize('doctor'));
 
+const TYPES = ['video', 'audio', 'chat', 'phone', 'in_person'];
+const typesOf = (v: any): string[] | null => { const a = (Array.isArray(v) ? v : []).map(String).filter(t => TYPES.includes(t)); return a.length ? Array.from(new Set(a)).sort() : null; };
+const KINDS = ['leave', 'holiday', 'blocked'];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const toMin = (t: string) => { const [h, m] = t.slice(0, 5).split(':').map(Number); return h * 60 + m; };
 const toHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -19,12 +22,14 @@ const ds = (v: any) => v instanceof Date ? `${v.getFullYear()}-${String(v.getMon
 const todayIST = (n = 0) => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10);
 
 /** Joins consecutive slots of a day back into working ranges, e.g. 09:00–13:00. */
-function rangesFromSlots(slots: { slot_start: string; slot_end: string }[]) {
-  const out: { from: string; to: string }[] = [];
+function rangesFromSlots(slots: { slot_start: string; slot_end: string; consult_types?: any }[]) {
+  const out: { from: string; to: string; types: string[] | null }[] = [];
   for (const s of slots.sort((a, b) => a.slot_start.localeCompare(b.slot_start))) {
     const from = String(s.slot_start).slice(0, 5), to = String(s.slot_end).slice(0, 5);
+    const raw = s.consult_types;
+    const types = typesOf(Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.replace(/[{}"]/g, '').split(',') : null);
     const last = out[out.length - 1];
-    if (last && last.to === from) last.to = to; else out.push({ from, to });
+    if (last && last.to === from && String(last.types) === String(types)) last.to = to; else out.push({ from, to, types });
   }
   return out;
 }
@@ -33,10 +38,10 @@ router.get('/me', async (req, res, next) => {
   try {
     const dId = req.user!.doctorId!;
     const doc = await queryOne<any>('SELECT slot_minutes FROM doctors WHERE id=$1', [dId]);
-    const slots = await query<any>('SELECT day_of_week, slot_start::text, slot_end::text FROM doctor_availability WHERE doctor_id=$1 AND is_active', [dId]);
-    const weekly: Record<number, { from: string; to: string }[]> = {};
+    const slots = await query<any>('SELECT day_of_week, slot_start::text, slot_end::text, consult_types::text AS consult_types FROM doctor_availability WHERE doctor_id=$1 AND is_active', [dId]);
+    const weekly: Record<number, { from: string; to: string; types: string[] | null }[]> = {};
     for (let d = 0; d < 7; d++) weekly[d] = rangesFromSlots(slots.filter(s => Number(s.day_of_week) === d));
-    const timeOff = await query<any>(`SELECT id, off_date, from_time::text, to_time::text, reason FROM doctor_time_off WHERE doctor_id=$1 AND off_date >= $2 ORDER BY off_date, from_time NULLS FIRST`, [dId, todayIST()]);
+    const timeOff = await query<any>(`SELECT id, off_date, from_time::text, to_time::text, reason, kind FROM doctor_time_off WHERE doctor_id=$1 AND off_date >= $2 ORDER BY off_date, from_time NULLS FIRST`, [dId, todayIST()]);
     const appts = await query<any>(
       `SELECT a.id, a.appt_date, a.appt_time::text, a.consult_type, a.status, u.full_name AS patient_name
        FROM appointments a JOIN patients p ON p.id=a.patient_id JOIN users u ON u.id=p.user_id
@@ -55,7 +60,7 @@ router.put('/me/weekly', async (req, res, next) => {
     const dId = req.user!.doctorId!;
     const b = req.body || {};
     const len = [15, 20, 30, 45, 60].includes(Number(b.slot_minutes)) ? Number(b.slot_minutes) : 30;
-    const rows: [number, string, string][] = [];
+    const rows: [number, string, string, string[] | null][] = [];
     for (let d = 0; d < 7; d++) {
       const ranges = Array.isArray(b.weekly?.[d]) ? b.weekly[d] : [];
       const taken = new Set<number>();
@@ -65,14 +70,14 @@ router.put('/me/weekly', async (req, res, next) => {
         if (e - s < len) throw new AppError(400, 'INVALID', `Each period must be at least ${len} minutes long.`);
         for (let m = s; m + len <= e; m += len) {
           if (taken.has(m)) throw new AppError(400, 'OVERLAP', 'Two working periods on the same day overlap.');
-          taken.add(m); rows.push([d, toHHMM(m), toHHMM(m + len)]);
+          taken.add(m); rows.push([d, toHHMM(m), toHHMM(m + len), typesOf(r.types)]);
         }
       }
     }
     await withTransaction(async (client) => {
       await client.query('DELETE FROM doctor_availability WHERE doctor_id=$1', [dId]);
-      for (const [d, s, e] of rows)
-        await client.query('INSERT INTO doctor_availability (doctor_id, day_of_week, slot_start, slot_end, is_active) VALUES ($1,$2,$3,$4,TRUE)', [dId, d, s, e]);
+      for (const [d, s, e, t] of rows)
+        await client.query('INSERT INTO doctor_availability (doctor_id, day_of_week, slot_start, slot_end, is_active, consult_types) VALUES ($1,$2,$3,$4,TRUE,$5)', [dId, d, s, e, t]);
       await client.query('UPDATE doctors SET slot_minutes=$1 WHERE id=$2', [len, dId]);
     });
     // Upcoming bookings that no longer fall inside working hours (kept; the doctor decides).
@@ -100,8 +105,8 @@ router.post('/me/time-off', async (req, res, next) => {
     const days: string[] = [];
     for (let d = new Date(`${b.off_date}T00:00:00Z`); d.toISOString().slice(0, 10) <= to && days.length < 60; d = new Date(d.getTime() + 86400000)) days.push(d.toISOString().slice(0, 10));
     for (const day of days)
-      await query('INSERT INTO doctor_time_off (doctor_id, off_date, from_time, to_time, reason) VALUES ($1,$2,$3,$4,$5)',
-        [dId, day, partial ? b.from_time : null, partial ? b.to_time : null, b.reason ? String(b.reason).slice(0, 200) : null]);
+      await query('INSERT INTO doctor_time_off (doctor_id, off_date, from_time, to_time, reason, kind) VALUES ($1,$2,$3,$4,$5,$6)',
+        [dId, day, partial ? b.from_time : null, partial ? b.to_time : null, b.reason ? String(b.reason).slice(0, 200) : null, KINDS.includes(b.kind) ? b.kind : (partial ? 'blocked' : 'leave')]);
     const conflicts = await query<any>(
       `SELECT a.id, a.appt_date, a.appt_time::text, u.full_name AS patient_name FROM appointments a JOIN patients p ON p.id=a.patient_id JOIN users u ON u.id=p.user_id
        WHERE a.doctor_id=$1 AND a.appt_date = ANY($2::date[]) AND a.status IN ('booked','confirmed','pending_payment')

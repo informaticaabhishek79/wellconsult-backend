@@ -169,6 +169,18 @@ export function startScheduler(): void {
     catch (err) { logger.error('[Scheduler] Care-plan follow-up error', { error: (err as Error).message }); }
   });
 
+  // ── Credential revalidation: expiry, periodic re-checks, standing (daily, 07:10 IST) ──
+  cron.schedule('40 1 * * *', async () => {
+    try { const { runCredentialRevalidation } = await import('../modules/doctors/governance'); await runCredentialRevalidation(); }
+    catch (err) { logger.error('[Scheduler] Credential revalidation error', { error: (err as Error).message }); }
+  });
+
+  // ── Doctor follow-up reminders to patients (daily, 09:20 IST) ──
+  cron.schedule('50 3 * * *', async () => {
+    try { const { runDoctorFollowUpReminders } = await import('../modules/doctors/followups.job'); await runDoctorFollowUpReminders(); }
+    catch (err) { logger.error('[Scheduler] Doctor follow-up error', { error: (err as Error).message }); }
+  });
+
   // ── Retry failed refunds (every 30 minutes) ──
   cron.schedule('*/30 * * * *', async () => {
     try { const { retryFailedRefunds } = await import('../modules/billing/instant.jobs'); await retryFailedRefunds(); }

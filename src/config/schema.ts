@@ -409,6 +409,110 @@ const STATEMENTS = [
      comment TEXT,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // ── Doctor workspace ──────────────────────────────────────────────────
+  // Structured consultation record (EMR); one per appointment.
+  `CREATE TABLE IF NOT EXISTS emr_notes (
+     id BIGSERIAL PRIMARY KEY,
+     appointment_id UUID NOT NULL UNIQUE,
+     doctor_id UUID NOT NULL,
+     patient_id UUID NOT NULL,
+     template TEXT NOT NULL,
+     data JSONB NOT NULL DEFAULT '{}',
+     status TEXT NOT NULL DEFAULT 'draft',
+     finalized_at TIMESTAMPTZ,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_emr_patient ON emr_notes(patient_id, created_at DESC)`,
+  // The doctor's own medicine catalogue (grows as they prescribe) and saved prescription sets.
+  `CREATE TABLE IF NOT EXISTS doctor_medicines (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     name TEXT NOT NULL,
+     kind TEXT NOT NULL DEFAULT 'medicine',
+     dosage TEXT, frequency TEXT, duration_days INT, instructions TEXT,
+     extra JSONB NOT NULL DEFAULT '{}',
+     use_count INT NOT NULL DEFAULT 0,
+     last_used_at TIMESTAMPTZ,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_doctor_medicine ON doctor_medicines(doctor_id, lower(name))`,
+  `CREATE TABLE IF NOT EXISTS rx_templates (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     name TEXT NOT NULL,
+     items JSONB NOT NULL DEFAULT '[]',
+     advice TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // Follow-up plans the doctor creates and tracks.
+  `CREATE TABLE IF NOT EXISTS follow_ups (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     patient_id UUID NOT NULL,
+     appointment_id UUID,
+     due_date DATE NOT NULL,
+     reason TEXT,
+     instructions TEXT,
+     status TEXT NOT NULL DEFAULT 'planned',
+     booked_appointment_id UUID,
+     reminded BOOLEAN NOT NULL DEFAULT FALSE,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_follow_ups_doctor ON follow_ups(doctor_id, status, due_date)`,
+  // Credentials: each qualification / registration / licence verified separately, with expiry and periodic review.
+  `CREATE TABLE IF NOT EXISTS doctor_credentials (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     kind TEXT NOT NULL,
+     title TEXT NOT NULL,
+     issuer TEXT,
+     number TEXT,
+     issued_on DATE,
+     valid_until DATE,
+     document_key TEXT,
+     status TEXT NOT NULL DEFAULT 'pending',
+     review_note TEXT,
+     verified_by UUID,
+     verified_at TIMESTAMPTZ,
+     next_review_at DATE,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_credentials_doctor ON doctor_credentials(doctor_id)`,
+  `CREATE TABLE IF NOT EXISTS credential_events (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     credential_id BIGINT,
+     action TEXT NOT NULL,
+     actor_id UUID,
+     note TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_credential_events_doctor ON credential_events(doctor_id, created_at DESC)`,
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS governance_status TEXT NOT NULL DEFAULT 'ok'`,
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS governance_note TEXT`,
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS signature_key TEXT`,
+  `ALTER TABLE doctors ADD COLUMN IF NOT EXISTS clinic_address TEXT`,
+  // Prescriptions: system-aware items, advice, and a public verification code + content hash for the PDF.
+  `ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS diagnosis TEXT`,
+  `ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS advice TEXT`,
+  `ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS follow_up_date DATE`,
+  `ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS verify_code TEXT`,
+  `ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS content_hash TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_prescription_verify ON prescriptions(verify_code) WHERE verify_code IS NOT NULL`,
+  `ALTER TABLE prescription_items ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'medicine'`,
+  `ALTER TABLE prescription_items ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'`,
+  // Calendar: availability per consultation type, and kinds of time off.
+  `ALTER TABLE doctor_availability ADD COLUMN IF NOT EXISTS consult_types TEXT[]`,
+  `ALTER TABLE doctor_time_off ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'leave'`,
+  `CREATE TABLE IF NOT EXISTS chat_reads (
+     user_id UUID NOT NULL,
+     appointment_id UUID NOT NULL,
+     last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (user_id, appointment_id)
+   )`,
 ];
 
 export async function ensureSchema() {

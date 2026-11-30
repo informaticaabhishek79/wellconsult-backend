@@ -2,6 +2,18 @@ import { query, queryOne } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { getPagination } from '../../utils/pagination';
 import { Request } from 'express';
+import { practiceRules } from './practice';
+
+/** What patients see about a doctor's scope and registration. */
+async function withPractice<T extends Record<string, any>>(rows: T[]) {
+  const rules = await practiceRules().catch(() => ({} as any));
+  return rows.map(r => {
+    const rule = rules[String(r.medical_system || '').toLowerCase()];
+    return { ...r, practice: rule ? { title: rule.title, medical_practitioner: rule.medical_practitioner, scope: rule.note, councils: rule.councils } : null };
+  });
+}
+// Never sent to the public: internal governance, signature and contact fields.
+const PRIVATE_FIELDS = ['signature_key', 'governance_note', 'email', 'phone', 'commission_pct', 'commission_accepted_pct', 'bank_account', 'pan', 'gstin', 'verification_notes'];
 
 /** The doctor's next open slot in the coming 14 days, as India-time text 'YYYY-MM-DDTHH:MI', or NULL. */
 const NEXT_SLOT_SQL = `(
@@ -21,7 +33,7 @@ export const DoctorsService = {
     const { medical_system, city, consult_type, language, min_rating, max_fee, experience_min, sort, q, specialization, gender, available } = req.query as Record<string, string | undefined>;
 
     // Only doctors who can actually be booked are listed.
-    const conditions: string[] = ['u.is_active = TRUE', `d.profile_status = 'verified'`];
+    const conditions: string[] = ['u.is_active = TRUE', `d.profile_status = 'verified'`, `COALESCE(d.governance_status, 'ok') <> 'suspended'`];
     const params: unknown[] = [];
     let p = 1;
 
@@ -81,7 +93,7 @@ export const DoctorsService = {
       const [c] = await query<any>(`SELECT COUNT(*)::int AS n FROM (SELECT ${NEXT_SLOT_SQL} AS next_slot FROM doctors d JOIN users u ON u.id = d.user_id WHERE ${conditions.join(' AND ')}) x ${availWhere}`, params);
       return { rows, total: c?.n ?? 0, page, limit };
     }
-    return { rows: rows.map(({ total_count, ...r }) => r), total, page, limit };
+    return { rows: await withPractice(rows.map(({ total_count, ...r }) => r)), total, page, limit };
   },
 
   async getById(doctorId: string) {
@@ -99,14 +111,25 @@ export const DoctorsService = {
       [doctorId]
     );
     if (!doctor) throw new AppError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found.');
-    return doctor;
+    const out: any = { ...doctor };
+    for (const k of PRIVATE_FIELDS) delete out[k];
+    for (const k of Object.keys(out)) if (/_key$|_url_private$|token/i.test(k)) delete out[k];
+    // Verified qualifications and registrations, so patients can see who they are consulting.
+    out.credentials = await query<any>(
+      `SELECT kind, title, issuer, number, valid_until, verified_at FROM doctor_credentials
+       WHERE doctor_id=$1 AND status='verified' ORDER BY CASE kind WHEN 'registration' THEN 0 WHEN 'qualification' THEN 1 ELSE 2 END, title`, [doctorId])
+      .then(r => r.map(c => ({ ...c, number: c.number ? String(c.number).replace(/.(?=.{4})/g, '•') : null, valid_until: c.valid_until ? new Date(new Date(c.valid_until).getTime() + 330 * 60000).toISOString().slice(0, 10) : null })))
+      .catch(() => []);
+    out.registration_status = out.governance_status === 'suspended' ? 'suspended' : out.governance_status === 'review' ? 'under_review' : out.profile_status === 'verified' || out.is_verified ? 'verified' : 'pending';
+    const [withP] = await withPractice([out]);
+    return withP;
   },
 
-  async getAvailability(doctorId: string, date: string) {
+  async getAvailability(doctorId: string, date: string, type?: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) date = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
     const dayOfWeek = new Date(`${date}T00:00:00Z`).getUTCDay();
     const slots = await query<any>(
-      `SELECT da.slot_start, da.slot_end,
+      `SELECT da.slot_start, da.slot_end, da.consult_types::text AS consult_types,
               EXISTS (
                 SELECT 1 FROM appointments a
                 WHERE a.doctor_id = $1 AND a.appt_date = $2
@@ -128,8 +151,10 @@ export const DoctorsService = {
       const t = String(s.slot_start).slice(0, 5);
       if (off.some((o: any) => !o.from_time || (t >= o.from_time.slice(0, 5) && t < o.to_time.slice(0, 5)))) return false;
       if (isToday && t <= nowHHMM) return false;
+      // A range can be limited to certain consultation types (null = all types).
+      if (type && s.consult_types && !String(s.consult_types).replace(/[{}"]/g, '').split(',').includes(type)) return false;
       return true;
-    });
+    }).map(s => ({ ...s, consult_types: s.consult_types ? String(s.consult_types).replace(/[{}"]/g, '').split(',').filter(Boolean) : null }));
     return { doctor_id: doctorId, date, day_off: off.some((o: any) => !o.from_time), available_slots };
   },
 

@@ -43,7 +43,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id/availability', async (req, res, next) => {
   try {
     const date = req.query.date as string || new Date().toISOString().slice(0, 10);
-    sendSuccess(res, await DoctorsService.getAvailability(req.params.id, date));
+    sendSuccess(res, await DoctorsService.getAvailability(req.params.id, date, typeof req.query.type === 'string' ? req.query.type : undefined));
   } catch (e) { next(e); }
 });
 

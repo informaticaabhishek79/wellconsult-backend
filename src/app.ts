@@ -17,7 +17,8 @@ import onboardingRoutes    from './modules/onboarding/onboarding.routes';
 import patientsRoutes      from './modules/patients/patients.routes';
 import patientRecordsRoutes from './modules/patients/records.routes';
 import consultationsRoutes from './modules/consultations/consultations.routes';
-import prescriptionsRoutes from './modules/prescriptions/prescriptions.routes';
+import prescriptionsRoutes, { verifyRouter } from './modules/prescriptions/prescriptions.routes';
+import doctorWorkspaceRoutes from './modules/doctors/workspace.routes';
 import reviewsRoutes from './modules/reviews/reviews.routes';
 import videoRoutes from './modules/video/video.routes';
 import oauthRoutes from './modules/auth/oauth.routes';
@@ -38,6 +39,7 @@ import subscriptionRoutes from './modules/subscriptions/subscriptions.routes';
 import paymentRoutes from './modules/payments/payments.routes';
 import agoraRoutes from './modules/agora/agora.routes';
 import adminDoctorsRoutes from './modules/admin/doctors.routes';
+import { adminGovernanceRouter } from './modules/doctors/governance';
 import consoleRoutes, { publicContentRouter } from './modules/admin/console.routes';
 
 const app = express();
@@ -64,6 +66,7 @@ app.use(`${base}/auth`,          authRoutes);
 app.use(`${base}/doctors`,       doctorsRoutes);
 app.use(`${base}/appointments`,  appointmentsRoutes);
 app.use(`${base}/notifications`, notificationsRoutes);
+app.use(`${base}/admin/governance`, adminGovernanceRouter);
 app.use(`${base}/admin/console`, consoleRoutes);
 app.use(`${base}/content`, publicContentRouter);
 app.use(`${base}/admin`,         adminRoutes);
@@ -71,7 +74,9 @@ app.use(`${base}/onboarding`,    onboardingRoutes);
 app.use(`${base}/patients/me/records`, patientRecordsRoutes); // health records & uploads (the app has always called this path)
 app.use(`${base}/patients`,      patientsRoutes);
 app.use(`${base}/consultations`, consultationsRoutes);
+app.use(`${base}/verify`, verifyRouter); // public: scan a prescription's QR code
 app.use(`${base}/prescriptions`, prescriptionsRoutes);
+app.use(`${base}/doctor-workspace`, doctorWorkspaceRoutes);
 app.use(`${base}/reviews`, reviewsRoutes);
 app.use(`${base}/video`, videoRoutes);
 app.use(`${base}/auth`, oauthRoutes);

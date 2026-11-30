@@ -96,12 +96,14 @@ export const AppointmentsService = {
            AND NOT (status='pending_payment' AND hold_expires_at < NOW())`,
         [body.doctor_id, body.appt_date, body.appt_time]);
       if (conflict) throw new AppError(409, 'SLOT_UNAVAILABLE', 'This slot is no longer available.');
+      const gov = await queryOne<any>('SELECT governance_status FROM doctors WHERE id=$1', [body.doctor_id]).catch(() => null);
+      if (gov?.governance_status === 'suspended') throw new AppError(409, 'DOCTOR_UNAVAILABLE', 'This doctor is not taking consultations right now.');
       // The time must be one of the doctor's open slots (working hours, not on leave).
       const { DoctorsService } = await import('../doctors/doctors.service');
-      const av = await DoctorsService.getAvailability(body.doctor_id, String(body.appt_date));
+      const av = await DoctorsService.getAvailability(body.doctor_id, String(body.appt_date), (body as any).consult_type ? String((body as any).consult_type) : undefined);
       const t = String(body.appt_time).slice(0, 5);
       if (!av.available_slots.some((x: any) => String(x.slot_start).slice(0, 5) === t && !x.is_booked))
-        throw new AppError(409, 'SLOT_UNAVAILABLE', 'The doctor is not available at this time. Please pick another slot.');
+        throw new AppError(409, 'SLOT_UNAVAILABLE', 'The doctor is not available at this time for this consultation type. Please pick another slot.');
     }
 
     const { quote, attachPayment, checkoutFor, getSettings } = await import('../billing/billing.service');
