@@ -5,7 +5,8 @@ import { AppError } from '../../middleware/errorHandler';
 import Anthropic from '@anthropic-ai/sdk';
 import rateLimit from 'express-rate-limit';
 import { authorize } from '../../middleware/authorize';
-import { runVeda, confirmProposal, VedaMeter } from './veda.agent';
+import { runVeda, confirmProposal, confirmSummary, VedaMeter } from './veda.agent';
+import { getConsent, setConsent, accessLog } from './veda.health';
 import { query } from '../../config/database';
 
 /* Usage record for the admin console's Veda monitoring. Never blocks the reply. */
@@ -89,7 +90,7 @@ router.post('/agent', authenticate, agentLimiter, async (req, res, next) => {
     const meter: VedaMeter = { input: 0, output: 0, tools: [] };
     const t0 = Date.now();
     try {
-      const result = await runVeda(req.user!.sub, req.user!.role, messages, lang === 'hi' ? 'hi' : 'en', meter);
+      const result = await runVeda(req.user!.sub, req.user!.role, messages, lang === 'hi' ? 'hi' : 'en', meter, (req.user as any).actingOwner || req.user!.sub);
       const em: any = (result.cards || []).find((c: any) => c.type === 'emergency');
       recordUsage({ userId: req.user!.sub, endpoint: 'agent', model: meter.model, ok: true, emergency: !!em, reason: em?.reason, tools: meter.tools, input: meter.input, output: meter.output, ms: Date.now() - t0 });
       sendSuccess(res, result);
@@ -106,6 +107,42 @@ router.post('/confirm-booking', authenticate, authorize('patient'), async (req, 
     const { proposal_id } = req.body;
     if (!proposal_id) throw new AppError(400, 'MISSING_FIELDS', 'proposal_id required.');
     sendSuccess(res, await confirmProposal(req.user!.sub, String(proposal_id)));
+  } catch (e) { next(e); }
+});
+
+// ── Health records consent: off until the patient (or their authorised family member) switches it on ──
+router.get('/consent', authenticate, authorize('patient'), async (req, res, next) => {
+  try { sendSuccess(res, await getConsent(req.user!.sub)); } catch (e) { next(e); }
+});
+router.put('/consent', authenticate, authorize('patient'), async (req, res, next) => {
+  try {
+    if (typeof req.body?.granted !== 'boolean') throw new AppError(400, 'MISSING_FIELDS', 'granted (true/false) is required.');
+    sendSuccess(res, await setConsent(req.user!.sub, (req.user as any).actingOwner || req.user!.sub, req.body.granted));
+  } catch (e) { next(e); }
+});
+
+// What Veda opened, so patients can see it (transparency).
+router.get('/access-log', authenticate, authorize('patient'), async (req, res, next) => {
+  try { sendSuccess(res, await accessLog(req.user!.sub)); } catch (e) { next(e); }
+});
+
+// A consultation summary Veda prepared is only sent when the patient taps "Send to doctor".
+router.post('/confirm-summary', authenticate, authorize('patient'), async (req, res, next) => {
+  try {
+    const { proposal_id } = req.body;
+    if (!proposal_id) throw new AppError(400, 'MISSING_FIELDS', 'proposal_id required.');
+    sendSuccess(res, await confirmSummary(req.user!.sub, String(proposal_id), (req.user as any).actingOwner));
+  } catch (e) { next(e); }
+});
+
+// 👍 / 👎 on a reply.
+router.post('/feedback', authenticate, async (req, res, next) => {
+  try {
+    const rating = req.body?.rating === 'up' ? 'up' : req.body?.rating === 'down' ? 'down' : null;
+    if (!rating) throw new AppError(400, 'MISSING_FIELDS', 'rating must be up or down.');
+    await query('INSERT INTO veda_feedback (user_id, rating, reply_excerpt, comment) VALUES ($1,$2,$3,$4)',
+      [req.user!.sub, rating, String(req.body.reply || '').slice(0, 400) || null, String(req.body.comment || '').slice(0, 500) || null]);
+    sendSuccess(res, { saved: true });
   } catch (e) { next(e); }
 });
 

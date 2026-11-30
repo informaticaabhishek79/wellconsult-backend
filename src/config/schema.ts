@@ -384,6 +384,31 @@ const STATEMENTS = [
      created_by UUID,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Veda: health-record consent, what it opened, and reply feedback.
+  `CREATE TABLE IF NOT EXISTS veda_consents (
+     user_id UUID PRIMARY KEY,
+     granted_at TIMESTAMPTZ,
+     granted_by UUID,
+     revoked_at TIMESTAMPTZ
+   )`,
+  `CREATE TABLE IF NOT EXISTS veda_access_log (
+     id BIGSERIAL PRIMARY KEY,
+     user_id UUID NOT NULL,
+     actor_user_id UUID NOT NULL,
+     action TEXT NOT NULL,
+     ref_type TEXT,
+     ref_ids TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_veda_access_user ON veda_access_log(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS veda_feedback (
+     id BIGSERIAL PRIMARY KEY,
+     user_id UUID,
+     rating TEXT NOT NULL,
+     reply_excerpt TEXT,
+     comment TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 export async function ensureSchema() {
