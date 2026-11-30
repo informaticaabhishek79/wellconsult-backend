@@ -5,7 +5,7 @@ import { AppError } from '../../middleware/errorHandler';
 import Anthropic from '@anthropic-ai/sdk';
 import rateLimit from 'express-rate-limit';
 import { authorize } from '../../middleware/authorize';
-import { runVeda, confirmProposal, confirmSummary, VedaMeter } from './veda.agent';
+import { runVeda, confirmProposal, confirmSummary, VedaMeter, VEDA_LANGUAGES } from './veda.agent';
 import { getConsent, setConsent, accessLog } from './veda.health';
 import { query } from '../../config/database';
 
@@ -90,7 +90,7 @@ router.post('/agent', authenticate, agentLimiter, async (req, res, next) => {
     const meter: VedaMeter = { input: 0, output: 0, tools: [] };
     const t0 = Date.now();
     try {
-      const result = await runVeda(req.user!.sub, req.user!.role, messages, lang === 'hi' ? 'hi' : 'en', meter, (req.user as any).actingOwner || req.user!.sub);
+      const result = await runVeda(req.user!.sub, req.user!.role, messages, VEDA_LANGUAGES[String(lang)] ? String(lang) : 'en', meter, (req.user as any).actingOwner || req.user!.sub);
       const em: any = (result.cards || []).find((c: any) => c.type === 'emergency');
       recordUsage({ userId: req.user!.sub, endpoint: 'agent', model: meter.model, ok: true, emergency: !!em, reason: em?.reason, tools: meter.tools, input: meter.input, output: meter.output, ms: Date.now() - t0 });
       sendSuccess(res, result);
