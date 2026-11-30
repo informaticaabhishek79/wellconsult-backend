@@ -389,12 +389,13 @@ router.get('/analytics', async (req, res, next) => {
               COUNT(*) FILTER (WHERE status IN ('completed','cancelled','no_show'))::int AS closed,
               ROUND(AVG(EXTRACT(EPOCH FROM (accepted_at - created_at))/60) FILTER (WHERE accepted_at IS NOT NULL AND accepted_at > created_at))::int AS avg_confirm_minutes,
               COUNT(DISTINCT patient_id) FILTER (WHERE status='completed')::int AS patients
-       FROM appointments WHERE doctor_id=$1 AND appt_date >= $2::date AND appt_date <= $3::date`, [id, today(-days), today()]);
+       FROM appointments WHERE doctor_id=$1 AND appt_date >= $2::date AND appt_date <= $3::date`, [id, today(-days), today()])
+      .catch(() => [{ completed: 0, cancelled: 0, cancelled_by_doctor: 0, no_shows: 0, closed: 0, avg_confirm_minutes: null, patients: 0 }]);
     const weekly = await query<any>(
       `SELECT date_trunc('week', appt_date)::date AS wk, COUNT(*) FILTER (WHERE status='completed')::int AS completed,
               COUNT(*) FILTER (WHERE status IN ('cancelled','no_show'))::int AS lost
-       FROM appointments WHERE doctor_id=$1 AND appt_date >= $2::date AND appt_date <= $3::date GROUP BY 1 ORDER BY 1`, [id, today(-days), today()]);
-    const byType = await query<any>(`SELECT consult_type, COUNT(*)::int AS n FROM appointments WHERE doctor_id=$1 AND status='completed' AND appt_date >= $2::date GROUP BY 1`, [id, today(-days)]);
+       FROM appointments WHERE doctor_id=$1 AND appt_date >= $2::date AND appt_date <= $3::date GROUP BY 1 ORDER BY 1`, [id, today(-days), today()]).catch(() => []);
+    const byType = await query<any>(`SELECT consult_type, COUNT(*)::int AS n FROM appointments WHERE doctor_id=$1 AND status='completed' AND appt_date >= $2::date GROUP BY 1`, [id, today(-days)]).catch(() => []);
     const ratings = await query<any>(`SELECT rating, COUNT(*)::int AS n FROM reviews WHERE doctor_id=$1 GROUP BY rating`, [id]).catch(() => []);
     const recent = await query<any>(`SELECT r.rating, r.review_text, r.created_at, u.full_name AS patient_name FROM reviews r JOIN patients p ON p.id=r.patient_id JOIN users u ON u.id=p.user_id WHERE r.doctor_id=$1 ORDER BY r.created_at DESC LIMIT 6`, [id]).catch(() => []);
     const doc = await queryOne<any>('SELECT avg_rating, total_reviews, medical_system FROM doctors WHERE id=$1', [id]);

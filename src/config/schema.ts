@@ -521,6 +521,8 @@ export async function ensureSchema() {
     catch (e: any) { logger.error('Schema step failed', { sql: sql.slice(0, 80), error: e?.message }); }
   }
   await allowPaymentStatuses();
+  await allowStatusValues();
+  await addMissingColumns();
   logger.info('Schema check complete');
 }
 
@@ -547,6 +549,60 @@ async function allowPaymentStatuses() {
       }
     }
   } catch (e: any) { logger.error('Payment state check failed', { error: e?.message }); }
+}
+
+/** Status columns that older databases keep as Postgres enums, with every value the code uses. */
+const STATUS_VALUES: [string, string, string[]][] = [
+  ['appointments', 'status', ['pending', 'requested', 'booked', 'pending_payment', 'confirmed', 'accepted', 'ongoing', 'in_progress', 'completed', 'cancelled', 'no_show', 'expired', 'declined', 'rescheduled', 'missed']],
+  ['doctors', 'profile_status', ['draft', 'incomplete', 'pending', 'under_review', 'verified', 'active', 'rejected', 'suspended', 'terminated']],
+  ['payments', 'refund_status', ['requested', 'pending', 'processing', 'processed', 'refunded', 'paid', 'failed']],
+  ['appointments', 'consult_type', ['video', 'phone', 'chat', 'in_person']],
+];
+
+/** Adds any missing enum values (one statement each, outside a transaction). Text columns need nothing. */
+async function allowStatusValues() {
+  for (const [table, column, values] of STATUS_VALUES) {
+    try {
+      const [col] = await query<{ udt_name: string }>(
+        `SELECT udt_name FROM information_schema.columns WHERE data_type='USER-DEFINED' AND table_schema=current_schema() AND table_name=$1 AND column_name=$2`, [table, column]);
+      if (!col || !/^[a-z_][a-z0-9_]*$/.test(col.udt_name)) continue;
+      for (const v of values) {
+        try { await query(`ALTER TYPE ${col.udt_name} ADD VALUE IF NOT EXISTS '${v}'`); }
+        catch (e: any) { logger.error('Could not add status value', { type: col.udt_name, value: v, error: e?.message }); }
+      }
+    } catch (e: any) { logger.error('Status value check failed', { table, column, error: e?.message }); }
+  }
+}
+
+/** Columns the code reads that some older tables were created without. Each is skipped if the table doesn't exist. */
+const COLUMNS: [string, string][] = [
+  ['notifications', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['appointments', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['appointments', 'accepted_at TIMESTAMPTZ'],
+  ['appointments', 'cancellation_reason TEXT'],
+  ['reviews', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['complaints', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['ledger_entries', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['doctor_payouts', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['doctor_questions', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['chat_messages', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['health_readings', 'taken_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+  ['patient_records', 'category TEXT'],
+  ['patient_records', 'test_name TEXT'],
+  ['patient_records', 'report_date DATE'],
+  ['patient_records', 'notes TEXT'],
+  ['patient_records', 'file_name TEXT'],
+  ['patient_records', 'file_size BIGINT'],
+  ['patient_records', 'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
+];
+async function addMissingColumns() {
+  for (const [table, def] of COLUMNS) {
+    try {
+      const [t] = await query<{ n: string | null }>(`SELECT to_regclass($1) AS n`, [table]);
+      if (!t?.n) continue;
+      await query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${def}`);
+    } catch (e: any) { logger.error('Could not add column', { table, def, error: e?.message }); }
+  }
 }
 
 /** Commission the doctor is currently offered: their override, else the platform default. */
