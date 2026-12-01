@@ -42,6 +42,9 @@ import adminDoctorsRoutes from './modules/admin/doctors.routes';
 import { adminGovernanceRouter } from './modules/doctors/governance';
 import consoleRoutes, { publicContentRouter } from './modules/admin/console.routes';
 import insightsRoutes from './modules/intelligence/insights.routes';
+import familyConsentRoutes from './modules/family/consent.routes';
+import familyAdminRoutes from './modules/family/admin.routes';
+import { vaccinationsRouter, emergencyRouter, emergencyCardRouter } from './modules/family/care.routes';
 
 const app = express();
 app.set('trust proxy', 1); // Trust Render's proxy
@@ -67,11 +70,16 @@ app.use(`${base}/auth`,          authRoutes);
 app.use(`${base}/doctors`,       doctorsRoutes);
 app.use(`${base}/appointments`,  appointmentsRoutes);
 app.use(`${base}/notifications`, notificationsRoutes);
+app.use(`${base}/admin/family`, familyAdminRoutes);
 app.use(`${base}/admin/governance`, adminGovernanceRouter);
 app.use(`${base}/admin/console`, consoleRoutes);
 app.use(`${base}/content`, publicContentRouter);
 app.use(`${base}/admin`,         adminRoutes);
 app.use(`${base}/onboarding`,    onboardingRoutes);
+app.use(`${base}/patients/me/vaccinations`, vaccinationsRouter);
+app.use(`${base}/patients/me/emergency`, emergencyRouter);
+app.use(`${base}/emergency-card`, emergencyCardRouter);          // public, opt-in, revocable
+app.use(`${base}/family-consent`, familyConsentRoutes);        // public: member decides what the account holder sees
 app.use(`${base}/patients/me/insights`, insightsRoutes);       // health intelligence: report analysis, trends, conditions, AI summary, sharing
 app.use(`${base}/patients/me/records`, patientRecordsRoutes); // health records & uploads (the app has always called this path)
 app.use(`${base}/patients`,      patientsRoutes);

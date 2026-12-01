@@ -67,6 +67,7 @@ const LEGACY: [RegExp, Module][] = [
   [/\/admin\/doctors\/[^/]+\/commission/, 'settlements'],
   [/\/admin\/settings\/commission/, 'settlements'],
   [/\/admin\/(overview|stats)\b/, 'dashboard'],
+  [/\/admin\/family\b/, 'patients'],
   [/\/admin\/(doctors|review|governance)\b/, 'doctors'],
   [/\/verification\//, 'doctors'],
   [/\/billing\/admin\/(payables|payouts)\b/, 'settlements'],

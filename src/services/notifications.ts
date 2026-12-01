@@ -102,3 +102,6 @@ export async function sendSmsDirect(phone: string, message: string) {
   const cleaned = phone.replace(/\s/g, '').startsWith('+') ? phone.replace(/\s/g, '') : `+91${phone.replace(/\D/g, '')}`;
   await twilioRequest(cleaned, message, 'sms');
 }
+
+/** A plain SMS (and WhatsApp where configured) to one number; never throws. */
+export async function sendSms(phone: string, message: string) { await sendNotification(phone, message); }

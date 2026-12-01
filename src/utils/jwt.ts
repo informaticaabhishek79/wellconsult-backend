@@ -7,6 +7,7 @@ export interface JwtPayload {
   doctorId?: string;
   patientId?: string;
   actingOwner?: string; // set when a patient acts for a family member (sub = member)
+  actScopes?: ('records' | 'medicines')[]; // what the account holder may see for that member
 }
 
 export function signAccessToken(payload: JwtPayload): string {

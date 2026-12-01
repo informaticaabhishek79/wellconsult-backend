@@ -175,6 +175,12 @@ export function startScheduler(): void {
     catch (err) { logger.error('[Scheduler] Credential revalidation error', { error: (err as Error).message }); }
   });
 
+  // ── Vaccinations due in the next 7 days (daily, 09:25 IST) ──
+  cron.schedule('55 3 * * *', async () => {
+    try { const { runVaccinationReminders } = await import('../modules/family/care.routes'); await runVaccinationReminders(); }
+    catch (err) { logger.error('[Scheduler] Vaccination reminders error', { error: (err as Error).message }); }
+  });
+
   // ── Doctor follow-up reminders to patients (daily, 09:20 IST) ──
   cron.schedule('50 3 * * *', async () => {
     try { const { runDoctorFollowUpReminders } = await import('../modules/doctors/followups.job'); await runDoctorFollowUpReminders(); }

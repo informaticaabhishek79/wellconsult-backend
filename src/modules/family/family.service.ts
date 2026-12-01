@@ -32,17 +32,56 @@ export function consentNeeded(m: { consent_type: string; dob: any }) {
 
 export class ActAsError extends Error {}
 
-/** Swaps the caller for the family member they are acting for, after checking the link and consent. */
+export type FamilyScope = 'records' | 'medicines';
+export const ALL_SCOPES: FamilyScope[] = ['records', 'medicines'];
+
+/** What the account holder may do for this member beyond booking and managing appointments.
+    • Child under 18: the guardian has full access.
+    • Adult: only what the member granted through their consent link (or what was declared before
+      permissions existed), or everything once a caregiver authorisation is verified by Deemona. */
+export function effectiveScopes(m: { consent_type: string; dob: any; scopes?: any; caregiver_status?: string }): FamilyScope[] {
+  const age = ageOn(m.dob);
+  if (m.consent_type === 'guardian' && age != null && age < 18) return [...ALL_SCOPES];
+  if (m.caregiver_status === 'approved') return [...ALL_SCOPES];
+  const list = Array.isArray(m.scopes) ? m.scopes : String(m.scopes || '').replace(/[{}"]/g, '').split(',');
+  return ALL_SCOPES.filter(s => list.includes(s));
+}
+
+/** Swaps the caller for the family member they are acting for, with what they may see. */
 export async function resolveActAs(payload: JwtPayload, actAs?: string | null): Promise<JwtPayload> {
   if (!actAs || actAs === payload.sub) return payload;
   if (payload.role !== 'patient') throw new ActAsError('Only patients can act for family members.');
   const m = await queryOne<any>(
-    `SELECT fm.member_user_id, fm.consent_type, p.date_of_birth AS dob, p.id AS patient_id
+    `SELECT fm.member_user_id, fm.consent_type, fm.scopes, fm.caregiver_status, p.date_of_birth AS dob, p.id AS patient_id
      FROM family_members fm JOIN patients p ON p.user_id = fm.member_user_id
      WHERE fm.owner_user_id = $1 AND fm.member_user_id = $2 AND fm.active`, [payload.sub, actAs]);
   if (!m) throw new ActAsError('This family member is not linked to your account.');
-  if (consentNeeded(m)) throw new ActAsError('This family member is now an adult. Record their consent in Family before acting for them.');
-  return { ...payload, sub: m.member_user_id, patientId: m.patient_id, actingOwner: payload.sub };
+  return { ...payload, sub: m.member_user_id, patientId: m.patient_id, actingOwner: payload.sub, actScopes: effectiveScopes(m) };
+}
+
+/* Which family scope a request needs when the account holder acts for a member.
+   Booking, payments, consultations and the care sheet need none. */
+const SCOPE_RULES: [RegExp, FamilyScope, string][] = [
+  [/^\/(api\/)?v1\/clinical\/me\/(medicines|doses)/, 'medicines', 'medicines'],
+  [/^\/(api\/)?v1\/patients\/me\/(records|insights|history|vaccinations|emergency)/, 'records', 'records'],
+  [/^\/(api\/)?v1\/prescriptions(\/|$|\?)/, 'records', 'prescriptions'],
+  [/^\/(api\/)?v1\/clinical\/me\/timeline/, 'records', 'timeline'],
+  [/^\/(api\/)?v1\/tracker\//, 'records', 'readings'],
+  [/^\/(api\/)?v1\/chatbot\/(consent|access-log|confirm-summary)/, 'records', 'veda'],
+  [/^\/(api\/)?v1\/consultations\/[^/]+\/?(\?|$)/, 'records', 'consultation notes'],
+];
+export function scopeForPath(path: string): { scope: FamilyScope; area: string } | null {
+  const p = path.split('?')[0];
+  for (const [re, scope, area] of SCOPE_RULES) if (re.test(p)) return { scope, area };
+  return null;
+}
+
+/** One log line per member and area every 30 minutes. */
+export async function logFamilyAccess(ownerId: string, memberId: string, area: string, detail?: string) {
+  await query(
+    `INSERT INTO family_access_log (owner_user_id, member_user_id, area, detail)
+     SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM family_access_log WHERE owner_user_id=$1 AND member_user_id=$2 AND area=$3 AND created_at > NOW() - INTERVAL '30 minutes')`,
+    [ownerId, memberId, area, detail || null]).catch(() => {});
 }
 
 /** The account holder for a user: themselves, or the owner if the user is a family member. */

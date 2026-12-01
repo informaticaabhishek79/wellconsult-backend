@@ -93,7 +93,11 @@ router.get('/appointments/:id', async (req, res, next) => {
     sendSuccess(res, {
       appointment: { id: a.id, status: a.status, consult_type: a.consult_type, appt_date: a.appt_date, appt_time: a.appt_time,
         patient_id: role === 'doctor' ? a.patient_id : undefined, patient_name: a.patient_name, doctor_name: a.doctor_name, medical_system: a.medical_system },
-      role, assessment, care_plan, prescriptions, history,
+      role, assessment, history,
+      // Acting for a family member without records permission: the booking form only.
+      ...(req.user!.actingOwner && !(req.user!.actScopes || []).includes('records')
+        ? { care_plan: null, prescriptions: [], records_locked: true }
+        : { care_plan, prescriptions }),
       allergies: await patientAllergies(a.patient_id),
       red_flag_options: RED_FLAG_SYMPTOMS,
     });

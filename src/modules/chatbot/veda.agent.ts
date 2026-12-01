@@ -355,13 +355,14 @@ export function languageRule(lang?: string) {
 /** Filled in while Veda runs, so the admin console can monitor usage and cost. */
 export type VedaMeter = { model?: string; input: number; output: number; tools: string[] };
 
-export async function runVeda(userId: string, role: string, rawMessages: any[], lang?: string, meter?: VedaMeter, actorId?: string): Promise<AgentResult> {
+export async function runVeda(userId: string, role: string, rawMessages: any[], lang?: string, meter?: VedaMeter, actorId?: string, recordsAllowed = true): Promise<AgentResult> {
   if (!process.env.ANTHROPIC_API_KEY) {
     logger.error('Veda: ANTHROPIC_API_KEY is not set');
     throw new AppError(503, 'AI_UNAVAILABLE', 'Veda is not configured yet.');
   }
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const consented = role === 'patient' && (await getConsent(userId)).granted;
+  // Acting for a family member who hasn't shared their records: Veda can't read them either.
+  const consented = role === 'patient' && recordsAllowed && (await getConsent(userId)).granted;
   const ctx0 = await patientContext(userId, consented);
   const canAct = role === 'patient' && !!ctx0.patientId;
   const actor = actorId || userId;
