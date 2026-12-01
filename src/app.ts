@@ -19,6 +19,7 @@ import patientRecordsRoutes from './modules/patients/records.routes';
 import consultationsRoutes from './modules/consultations/consultations.routes';
 import prescriptionsRoutes, { verifyRouter } from './modules/prescriptions/prescriptions.routes';
 import doctorWorkspaceRoutes from './modules/doctors/workspace.routes';
+import doctorAssistRoutes from './modules/doctors/assist.routes';
 import reviewsRoutes from './modules/reviews/reviews.routes';
 import videoRoutes from './modules/video/video.routes';
 import oauthRoutes from './modules/auth/oauth.routes';
@@ -86,6 +87,7 @@ app.use(`${base}/patients`,      patientsRoutes);
 app.use(`${base}/consultations`, consultationsRoutes);
 app.use(`${base}/verify`, verifyRouter); // public: scan a prescription's QR code
 app.use(`${base}/prescriptions`, prescriptionsRoutes);
+app.use(`${base}/doctor-workspace/assist`, doctorAssistRoutes);
 app.use(`${base}/doctor-workspace`, doctorWorkspaceRoutes);
 app.use(`${base}/reviews`, reviewsRoutes);
 app.use(`${base}/video`, videoRoutes);

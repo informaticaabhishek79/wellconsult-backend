@@ -286,6 +286,22 @@ const STATEMENTS = [
      updated_by UUID,
      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  `CREATE TABLE IF NOT EXISTS doctor_ai_runs (
+     id BIGSERIAL PRIMARY KEY,
+     doctor_id UUID NOT NULL,
+     appointment_id UUID,
+     kind TEXT NOT NULL,
+     model TEXT,
+     input_tokens INT,
+     output_tokens INT,
+     input JSONB,
+     output JSONB,
+     applied JSONB,
+     applied_at TIMESTAMPTZ,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_doctor_ai_runs ON doctor_ai_runs(doctor_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_doctor_ai_runs_appt ON doctor_ai_runs(appointment_id, kind)`,
   `CREATE TABLE IF NOT EXISTS health_readings (
      id BIGSERIAL PRIMARY KEY,
      patient_id UUID NOT NULL,

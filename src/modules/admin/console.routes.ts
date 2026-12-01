@@ -367,8 +367,17 @@ router.get('/veda', requireModule('veda'), async (req, res, next) => {
     const topTools = await query(
       `SELECT t AS tool, COUNT(*)::int AS n FROM veda_usage, unnest(string_to_array(NULLIF(tools,''), ',')) AS t
        WHERE created_at > NOW() - $1::int * INTERVAL '1 day' GROUP BY t ORDER BY n DESC LIMIT 10`, [days]);
+    const assist = await query<any>(
+      `SELECT kind, COUNT(*)::int AS runs, COUNT(applied)::int AS applied, COUNT(DISTINCT doctor_id)::int AS doctors, COALESCE(model,'unknown') AS model,
+              COALESCE(SUM(input_tokens),0)::bigint AS input_tokens, COALESCE(SUM(output_tokens),0)::bigint AS output_tokens
+       FROM doctor_ai_runs WHERE created_at > NOW() - $1::int * INTERVAL '1 day' GROUP BY kind, COALESCE(model,'unknown')`, [days]).catch(() => [] as any[]);
+    const assistCost = assist.reduce((s, m) => { const [i, o] = priceFor(m.model); return s + Number(m.input_tokens) / 1e6 * i + Number(m.output_tokens) / 1e6 * o; }, 0);
+    const byKind: Record<string, any> = {};
+    for (const r of assist) { const k = byKind[r.kind] ||= { kind: r.kind, runs: 0, applied: 0, doctors: 0 }; k.runs += r.runs; k.applied += r.applied; k.doctors = Math.max(k.doctors, r.doctors); }
+    const assistDoctors = await queryOne<any>(`SELECT COUNT(DISTINCT doctor_id)::int AS n FROM doctor_ai_runs WHERE created_at > NOW() - $1::int * INTERVAL '1 day'`, [days]).catch(() => null);
     staffLog(req, 'veda_monitor_view', 'veda');
     sendSuccess(res, { days, totals: { ...t, est_cost_usd: Math.round(cost * 100) / 100 }, daily, by_model: byModel, failures, escalations, top_tools: topTools,
+      doctor_assist: { doctors: assistDoctors?.n || 0, est_cost_usd: Math.round(assistCost * 100) / 100, by_kind: Object.values(byKind) },
       configured: !!process.env.ANTHROPIC_API_KEY, model: process.env.VEDA_MODEL || 'claude-sonnet-4-5' });
   } catch (e) { next(e); }
 });
