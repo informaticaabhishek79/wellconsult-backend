@@ -63,7 +63,7 @@ export async function resolveActAs(payload: JwtPayload, actAs?: string | null): 
    Booking, payments, consultations and the care sheet need none. */
 const SCOPE_RULES: [RegExp, FamilyScope, string][] = [
   [/^\/(api\/)?v1\/clinical\/me\/(medicines|doses)/, 'medicines', 'medicines'],
-  [/^\/(api\/)?v1\/patients\/me\/(records|insights|history|vaccinations|emergency)/, 'records', 'records'],
+  [/^\/(api\/)?v1\/patients\/me\/(records|insights|history|vaccinations|emergency|checkins)/, 'records', 'records'],
   [/^\/(api\/)?v1\/prescriptions(\/|$|\?)/, 'records', 'prescriptions'],
   [/^\/(api\/)?v1\/clinical\/me\/timeline/, 'records', 'timeline'],
   [/^\/(api\/)?v1\/tracker\//, 'records', 'readings'],

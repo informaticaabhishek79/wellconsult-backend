@@ -99,7 +99,7 @@ const TOOLS: any[] = [
         specialization: { type: 'string', description: 'Keyword, e.g. "physician", "dermatology", "pediatrics", "gynecology".' },
         consult_type: { type: 'string', enum: ['video', 'phone', 'clinic'] },
         language: { type: 'string', description: 'e.g. Hindi, English' },
-        max_fee: { type: 'number' },
+        max_fee: { type: 'number', description: 'Maximum fee in rupees.' },
         sort: { type: 'string', enum: ['rating', 'fee_asc', 'experience'] },
       },
     },
@@ -162,7 +162,7 @@ async function runTool(name: string, input: any, ctx: { patientId: string | null
       if (input.specialization) { cond.push(`d.specialization ILIKE $${p++}`); params.push(`%${String(input.specialization).slice(0, 40)}%`); }
       if (input.language) { cond.push(`EXISTS (SELECT 1 FROM unnest(d.languages) l WHERE l ILIKE $${p++})`); params.push(String(input.language).slice(0, 20)); }
       if (input.consult_type) { cond.push(`EXISTS (SELECT 1 FROM consultation_fees c WHERE c.doctor_id=d.id AND c.consult_type=$${p++})`); params.push(input.consult_type); }
-      if (input.max_fee) { cond.push(`EXISTS (SELECT 1 FROM consultation_fees c WHERE c.doctor_id=d.id AND c.fee_amount<=$${p++})`); params.push(Number(input.max_fee)); }
+      if (input.max_fee) { cond.push(`EXISTS (SELECT 1 FROM consultation_fees c WHERE c.doctor_id=d.id AND c.fee_amount<=$${p++})`); params.push(Math.round(Number(input.max_fee) * 100)); } // fees are stored in paise
       const order = input.sort === 'fee_asc' ? 'min_fee ASC NULLS LAST' : input.sort === 'experience' ? 'd.experience_years DESC NULLS LAST' : 'd.avg_rating DESC NULLS LAST';
       const rows = await query(
         `SELECT d.id, u.full_name, d.medical_system, d.specialization, d.degree, d.experience_years,
@@ -173,6 +173,7 @@ async function runTool(name: string, input: any, ctx: { patientId: string | null
          LEFT JOIN consultation_fees cf ON cf.doctor_id = d.id
          WHERE ${cond.join(' AND ')}
          GROUP BY d.id, u.full_name ORDER BY ${order} LIMIT 5`, params) as any[];
+      for (const r of rows) if (r.min_fee != null) r.min_fee = Math.round(Number(r.min_fee) / 100); // paise → rupees for Veda and the card
       if (rows.length) cards.push({ type: 'doctors', doctors: rows.slice(0, 3) });
       return { count: rows.length, doctors: rows };
     }

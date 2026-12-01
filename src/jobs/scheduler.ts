@@ -181,6 +181,15 @@ export function startScheduler(): void {
     catch (err) { logger.error('[Scheduler] Vaccination reminders error', { error: (err as Error).message }); }
   });
 
+  // ── Follow-up check-ins: schedule new ones and send those due (every 15 minutes) ──
+  cron.schedule('*/15 * * * *', async () => {
+    try {
+      const { scheduleCheckins, sendDueCheckins } = await import('../modules/followup/checkins.routes');
+      const made = await scheduleCheckins(); const sent = await sendDueCheckins();
+      if (made || sent) logger.info(`[Scheduler] Check-ins scheduled ${made}, sent ${sent}`);
+    } catch (err) { logger.error('[Scheduler] Check-ins error', { error: (err as Error).message }); }
+  });
+
   // ── Doctor follow-up reminders to patients (daily, 09:20 IST) ──
   cron.schedule('50 3 * * *', async () => {
     try { const { runDoctorFollowUpReminders } = await import('../modules/doctors/followups.job'); await runDoctorFollowUpReminders(); }
