@@ -78,19 +78,17 @@ router.get('/:id/view', authenticate, async (req, res, next) => {
     const record = await queryOne<any>('SELECT * FROM patient_records WHERE id=$1', [req.params.id]);
     if (!record) throw new AppError(404, 'NOT_FOUND', 'Record not found.');
 
-    // Verify access - patient owns it or doctor has appointment with patient
+    // Access: the patient (or whoever acts for them), or a doctor the patient is sharing with.
     const [patient] = await query<{ user_id: string }>('SELECT user_id FROM patients WHERE id=$1', [record.patient_id]) as any[];
     const isOwner = patient?.user_id === req.user!.sub;
-    
     if (!isOwner) {
-      const [appt] = await query(
-        `SELECT a.id FROM appointments a
-         JOIN patients p ON p.id = a.patient_id
-         WHERE a.doctor_id=$1 AND p.id=$2 LIMIT 1`,
-        [req.user!.doctorId, record.patient_id]
-      ) as any[];
-      if (!appt) throw new AppError(403, 'FORBIDDEN', 'Access denied.');
+      if (req.user!.role !== 'doctor') throw new AppError(403, 'FORBIDDEN', 'Access denied.');
+      const { doctorAccess, canSeeRecord, logView } = await import('../intelligence/access');
+      const access = await doctorAccess(req.user!.doctorId, record.patient_id);
+      if (!canSeeRecord(access, record.id)) throw new AppError(403, 'NOT_SHARED', 'The patient has not shared this record with you.');
+      await logView(record.patient_id, 'viewed_record', { recordId: record.id, doctorId: req.user!.doctorId, userId: req.user!.sub });
     }
+    if (!record.file_key) throw new AppError(404, 'NO_FILE', 'This record has no file.');
 
     const url = r2.getSignedUrl('getObject', { Bucket: BUCKET, Key: record.file_key, Expires: 300 });
     sendSuccess(res, { url });

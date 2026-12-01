@@ -409,6 +409,97 @@ const STATEMENTS = [
      comment TEXT,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // ── Health intelligence ───────────────────────────────────────────────
+  // AI reading of one uploaded report, and the values it found.
+  `CREATE TABLE IF NOT EXISTS report_analyses (
+     record_id UUID PRIMARY KEY,
+     patient_id UUID NOT NULL,
+     status TEXT NOT NULL DEFAULT 'done',
+     report_date DATE,
+     lab_name TEXT,
+     summary TEXT,
+     notable JSONB NOT NULL DEFAULT '[]',
+     escalation TEXT NOT NULL DEFAULT 'none',
+     escalation_reasons JSONB NOT NULL DEFAULT '[]',
+     model TEXT,
+     error TEXT,
+     created_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_report_analyses_patient ON report_analyses(patient_id)`,
+  `CREATE TABLE IF NOT EXISTS report_values (
+     id BIGSERIAL PRIMARY KEY,
+     record_id UUID NOT NULL,
+     patient_id UUID NOT NULL,
+     biomarker_key TEXT,
+     name TEXT NOT NULL,
+     value NUMERIC,
+     value_text TEXT,
+     unit TEXT,
+     ref_low NUMERIC,
+     ref_high NUMERIC,
+     ref_text TEXT,
+     flag TEXT,
+     escalation TEXT,
+     report_date DATE
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_report_values_patient ON report_values(patient_id, biomarker_key, report_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_report_values_record ON report_values(record_id)`,
+  // AI health summaries: the patient's own, and doctor-ready versions for a consultation.
+  `CREATE TABLE IF NOT EXISTS health_summaries (
+     id BIGSERIAL PRIMARY KEY,
+     patient_id UUID NOT NULL,
+     kind TEXT NOT NULL DEFAULT 'patient',
+     appointment_id UUID,
+     content JSONB NOT NULL,
+     inputs JSONB,
+     patient_note TEXT,
+     model TEXT,
+     created_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     shared_at TIMESTAMPTZ
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_health_summaries_patient ON health_summaries(patient_id, kind, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS patient_conditions (
+     id BIGSERIAL PRIMARY KEY,
+     patient_id UUID NOT NULL,
+     name TEXT NOT NULL,
+     condition_key TEXT,
+     status TEXT NOT NULL DEFAULT 'active',
+     since DATE,
+     source TEXT NOT NULL DEFAULT 'self',
+     targets JSONB NOT NULL DEFAULT '{}',
+     notes TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_patient_conditions ON patient_conditions(patient_id)`,
+  // Patient-controlled sharing of records with doctors, and every doctor view.
+  `ALTER TABLE patients ADD COLUMN IF NOT EXISTS auto_share BOOLEAN NOT NULL DEFAULT TRUE`,
+  `CREATE TABLE IF NOT EXISTS record_shares (
+     id BIGSERIAL PRIMARY KEY,
+     patient_id UUID NOT NULL,
+     doctor_id UUID NOT NULL,
+     scope TEXT NOT NULL DEFAULT 'all',
+     record_ids UUID[],
+     summary_id BIGINT,
+     expires_at TIMESTAMPTZ,
+     created_by UUID,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     revoked_at TIMESTAMPTZ
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_record_shares ON record_shares(patient_id, doctor_id)`,
+  `CREATE TABLE IF NOT EXISTS record_access_log (
+     id BIGSERIAL PRIMARY KEY,
+     patient_id UUID NOT NULL,
+     record_id UUID,
+     doctor_id UUID,
+     user_id UUID,
+     action TEXT NOT NULL,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_record_access_patient ON record_access_log(patient_id, created_at DESC)`,
   // ── Doctor workspace ──────────────────────────────────────────────────
   // Structured consultation record (EMR); one per appointment.
   `CREATE TABLE IF NOT EXISTS emr_notes (

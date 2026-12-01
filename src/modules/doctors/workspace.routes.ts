@@ -9,6 +9,8 @@ import { practiceRules, ruleFor } from './practice';
 import { signedPutUrl, signedGetUrl } from '../../services/storage';
 import { patientAllergies } from '../clinical/clinical.routes';
 import { redis } from '../../config/redis';
+import { doctorAccess, canSeeRecord, logView } from '../intelligence/access';
+import { biomarkerSeries, conditionsView, vitalsStats, shapeSummary } from '../intelligence/insights.service';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Doctor workspace: home, patients, structured consultation record (EMR),
@@ -160,7 +162,10 @@ router.get('/patients/:patientId', async (req, res, next) => {
       `SELECT p.id, p.issued_at, p.diagnosis, JSON_AGG(json_build_object('name', pi.medicine_name, 'kind', pi.kind, 'dosage', pi.dosage, 'frequency', pi.frequency, 'duration_days', pi.duration_days) ORDER BY pi.id) AS items
        FROM prescriptions p LEFT JOIN prescription_items pi ON pi.prescription_id=p.id
        WHERE p.patient_id=$1 AND p.doctor_id=$2 GROUP BY p.id ORDER BY p.issued_at DESC LIMIT 20`, [pid, id]);
-    const records = await query<any>(`SELECT id, test_name, category, report_date, file_key IS NOT NULL AS has_file FROM patient_records WHERE patient_id=$1 ORDER BY COALESCE(report_date, created_at::date) DESC LIMIT 50`, [pid]).catch(() => []);
+    const access = await doctorAccess(id, pid);
+    const allRecords = await query<any>(`SELECT r.id, r.test_name, r.category, r.report_date, r.file_key IS NOT NULL AS has_file, a.escalation, (SELECT COUNT(*)::int FROM report_values v WHERE v.record_id=r.id AND v.flag IN ('high','low')) AS out_of_range
+      FROM patient_records r LEFT JOIN report_analyses a ON a.record_id=r.id WHERE r.patient_id=$1 ORDER BY COALESCE(r.report_date, r.created_at::date) DESC LIMIT 100`, [pid]).catch(() => []);
+    const records = allRecords.filter(r => canSeeRecord(access, r.id));
     const vitals = await query<any>(`SELECT DISTINCT ON (kind) kind, value, value2, taken_at FROM health_readings WHERE patient_id=$1 ORDER BY kind, taken_at DESC`, [pid]).catch(() => []);
     const follow = await query<any>(`SELECT id, due_date, reason, status FROM follow_ups WHERE doctor_id=$1 AND patient_id=$2 ORDER BY due_date DESC LIMIT 20`, [id, pid]).catch(() => []);
     const meds = await query<any>(`SELECT medicine_name, dosage, times, end_date, source FROM medication_schedules WHERE patient_id=$1 AND active AND (end_date IS NULL OR end_date >= $2::date)`, [pid, today()]).catch(() => []);
@@ -170,9 +175,34 @@ router.get('/patients/:patientId', async (req, res, next) => {
       history: history ? { blood_group: history.blood_group, chronic_conditions: history.chronic_conditions, current_medications: history.current_medications, past_surgeries: history.past_surgeries, family_history: history.family_history } : null,
       visits: visits.map(v => ({ ...v, appt_date: ymd(v.appt_date), appt_time: hhmm(v.appt_time) })),
       prescriptions: rx, records: records.map(r => ({ ...r, report_date: ymd(r.report_date) })),
+      records_access: { all: access.all, via: access.via, until: access.consultUntil, hidden: allRecords.length - records.length },
       vitals: vitals.map(v => ({ ...v, value: Number(v.value), value2: v.value2 == null ? null : Number(v.value2), taken_at: ymd(v.taken_at) })),
       follow_ups: follow.map(f => ({ ...f, due_date: ymd(f.due_date) })), current_medicines: meds.map(m => ({ ...m, end_date: ymd(m.end_date) })),
     });
+  } catch (e) { next(e); }
+});
+
+/* ── patient-shared health insights ─────────────────────────────────── */
+/** The doctor-ready summary the patient shared for this consultation (or the latest one shared with this doctor). */
+async function sharedSummaryFor(doctorId: string, patientId: string, apptId?: string) {
+  const access = await doctorAccess(doctorId, patientId);
+  if (!access.summaryIds.size) return null;
+  const rows = await query<any>(`SELECT * FROM health_summaries WHERE id = ANY($1) ORDER BY (appointment_id = $2) DESC NULLS LAST, created_at DESC LIMIT 1`, [[...access.summaryIds], apptId || null]);
+  const s = shapeSummary(rows[0]);
+  if (s) await logView(patientId, 'viewed_summary', { doctorId });
+  return s;
+}
+
+router.get('/patients/:patientId/insights', async (req, res, next) => {
+  try {
+    const id = dId(req), pid = req.params.patientId;
+    await mustKnowPatient(id, pid);
+    const access = await doctorAccess(id, pid);
+    const summary = await sharedSummaryFor(id, pid);
+    if (!access.all) { sendSuccess(res, { access: { all: false, via: access.via }, summary, biomarkers: [], conditions: [], vitals: [] }); return; }
+    const [biomarkers, conditions, vitals] = await Promise.all([biomarkerSeries(pid), conditionsView(pid), vitalsStats(pid, 90)]);
+    await logView(pid, 'viewed_insights', { doctorId: id, userId: req.user!.sub });
+    sendSuccess(res, { access: { all: true, via: access.via, until: access.consultUntil }, summary, biomarkers, conditions: conditions.conditions, vitals: vitals.vitals });
   } catch (e) { next(e); }
 });
 
@@ -210,6 +240,7 @@ router.get('/emr/:appointmentId', async (req, res, next) => {
       note: note ? { ...note, data: note.data || {} } : null,
       assessment, history, allergies: await patientAllergies(a.patient_id).catch(() => []),
       vitals: vitals.map(v => ({ kind: v.kind, value: Number(v.value), value2: v.value2 == null ? null : Number(v.value2), taken_at: ymd(v.taken_at) })),
+      shared_summary: await sharedSummaryFor(id, a.patient_id, a.id),
       previous: previous.map(p => ({ ...p, appt_date: ymd(p.appt_date) })), prescriptions: rx, follow_up: follow ? { ...follow, due_date: ymd(follow.due_date) } : null,
     });
   } catch (e) { next(e); }

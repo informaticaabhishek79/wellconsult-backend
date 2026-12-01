@@ -341,7 +341,7 @@ export const VEDA_LANGUAGES: Record<string, { name: string; script: string }> = 
   ur: { name: 'Urdu', script: 'Perso-Arabic (Nastaliq)' },
 };
 
-function languageRule(lang?: string) {
+export function languageRule(lang?: string) {
   const l = VEDA_LANGUAGES[lang || 'en'] || VEDA_LANGUAGES.en;
   if (!lang || lang === 'en') return '\n\nLANGUAGE: Reply in the language the person writes in — English, Hindi (Devanagari) or Hinglish — matching them.';
   const simple = lang === 'sa'

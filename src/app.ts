@@ -41,6 +41,7 @@ import agoraRoutes from './modules/agora/agora.routes';
 import adminDoctorsRoutes from './modules/admin/doctors.routes';
 import { adminGovernanceRouter } from './modules/doctors/governance';
 import consoleRoutes, { publicContentRouter } from './modules/admin/console.routes';
+import insightsRoutes from './modules/intelligence/insights.routes';
 
 const app = express();
 app.set('trust proxy', 1); // Trust Render's proxy
@@ -71,6 +72,7 @@ app.use(`${base}/admin/console`, consoleRoutes);
 app.use(`${base}/content`, publicContentRouter);
 app.use(`${base}/admin`,         adminRoutes);
 app.use(`${base}/onboarding`,    onboardingRoutes);
+app.use(`${base}/patients/me/insights`, insightsRoutes);       // health intelligence: report analysis, trends, conditions, AI summary, sharing
 app.use(`${base}/patients/me/records`, patientRecordsRoutes); // health records & uploads (the app has always called this path)
 app.use(`${base}/patients`,      patientsRoutes);
 app.use(`${base}/consultations`, consultationsRoutes);

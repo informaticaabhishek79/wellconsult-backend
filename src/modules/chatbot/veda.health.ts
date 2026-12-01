@@ -108,9 +108,27 @@ export const HEALTH_TOOLS: any[] = [
       required: ['appointment_id', 'chief_complaint'],
     },
   },
+  {
+    name: 'get_health_summary',
+    description: "The patient's latest AI health summary across all their records (conditions, medicines, results over time, consultations), with when it was made. Use for questions about their overall health history or 'summarise my records'. If none exists, tell them they can create one in Health Insights.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_lab_trends',
+    description: "How the patient's lab results have changed across their analysed reports: each test with dates, values, reference range and whether the latest change is towards or away from the range. Optionally filter by test names, e.g. ['HbA1c','LDL'].",
+    input_schema: { type: 'object', properties: { tests: { type: 'array', items: { type: 'string' } } } },
+  },
+  {
+    name: 'get_report_analysis',
+    description: "The structured reading of one analysed report (values, flags, ranges, previous value of each test, escalation level). Prefer this over read_report when the report has been analysed; use list_my_reports for record_id.",
+    input_schema: { type: 'object', properties: { record_id: { type: 'string' } }, required: ['record_id'] },
+  },
 ];
 
 export const HEALTH_STEP_LABEL: Record<string, string> = {
+  get_health_summary: 'Opened your health summary',
+  get_lab_trends: 'Compared your lab results over time',
+  get_report_analysis: 'Opened the analysis of your report',
   list_my_reports: 'Looked through your reports',
   read_report: 'Read your report',
   get_my_prescriptions: 'Opened your prescriptions',
@@ -141,11 +159,11 @@ export async function runHealthTool(name: string, input: any, ctx: Ctx, saveProp
     case 'list_my_reports': {
       const s = String(input.search || '').trim().slice(0, 60);
       const rows = await query<any>(
-        `SELECT id, test_name, category, report_date, file_name, created_at FROM patient_records
+        `SELECT id, test_name, category, report_date, file_name, created_at, EXISTS (SELECT 1 FROM report_analyses a WHERE a.record_id=patient_records.id) AS analysed FROM patient_records
          WHERE patient_id=$1 ${s ? 'AND (test_name ILIKE $2 OR category ILIKE $2 OR file_name ILIKE $2)' : ''}
          ORDER BY COALESCE(report_date, created_at::date) DESC LIMIT 25`, s ? [pid, `%${s}%`] : [pid]);
       await logAccess(ctx.userId, ctx.actorId, 'list_reports', 'report', null);
-      return { result: rows.length ? rows.map(r => ({ record_id: r.id, name: r.test_name, category: r.category, date: day(r.report_date || r.created_at), file: r.file_name }))
+      return { result: rows.length ? rows.map(r => ({ record_id: r.id, name: r.test_name, category: r.category, date: day(r.report_date || r.created_at), file: r.file_name, analysed: !!r.analysed }))
         : { message: 'No reports uploaded. The patient can upload them under My Records.' } };
     }
 
@@ -240,6 +258,36 @@ export async function runHealthTool(name: string, input: any, ctx: Ctx, saveProp
           status: classify ? classify(r.kind, Number(r.value), r.value2 == null ? null : Number(r.value2), r.context) : undefined })),
         sources: [{ kind: 'vitals', title: 'Health Tracker readings', date: day(rows.map(r => r.taken_at).sort().pop()) }],
       };
+    }
+
+    case 'get_health_summary': {
+      const r = await queryOne<any>(`SELECT * FROM health_summaries WHERE patient_id=$1 AND kind='patient' ORDER BY created_at DESC LIMIT 1`, [pid]);
+      await logAccess(ctx.userId, ctx.actorId, 'read_health_summary', 'summary', r ? [String(r.id)] : null);
+      if (!r) return { result: { message: 'No health summary yet. The patient can create one in Health Insights → Summary.' } };
+      return { result: { created: day(r.created_at), headline: r.content?.headline, sections: (r.content?.sections || []).map((x: any) => ({ title: x.title, points: x.points.map((p: any) => p.text) })), note: 'AI-generated from their records; may be out of date if new records were added since.' },
+        sources: [{ kind: 'summary', id: String(r.id), title: 'Health summary', date: day(r.created_at) } as any] };
+    }
+
+    case 'get_lab_trends': {
+      const { biomarkerSeries } = await import('../intelligence/insights.service');
+      const { matchBiomarker } = await import('../intelligence/biomarkers');
+      const keys = (Array.isArray(input.tests) ? input.tests : []).map((t: any) => matchBiomarker(String(t))?.key).filter(Boolean) as string[];
+      const series = await biomarkerSeries(pid, keys.length ? keys : undefined);
+      await logAccess(ctx.userId, ctx.actorId, 'read_lab_trends', 'biomarkers', keys.length ? keys : null);
+      if (!series.length) return { result: { message: 'No analysed lab values yet. The patient can analyse uploaded reports in Health Insights → Reports.' } };
+      return { result: series.slice(0, 25).map(x => ({ test: x.name, unit: x.unit, range: [x.ref_low, x.ref_high], values: x.points.map((p: any) => ({ date: p.date, value: p.value, flag: p.flag })), latest_change: x.change, change_pct: x.change_pct, direction: x.direction })),
+        sources: [{ kind: 'trends', title: 'Lab results over time', date: series.map(x => x.latest?.date).filter(Boolean).sort().pop() } as any] };
+    }
+
+    case 'get_report_analysis': {
+      if (!isUuid(input.record_id)) return { result: { error: 'Use a record_id from list_my_reports.' } };
+      const { getAnalysis } = await import('../intelligence/insights.service');
+      const a = await getAnalysis(pid, input.record_id);
+      await logAccess(ctx.userId, ctx.actorId, 'read_report_analysis', 'report', [input.record_id]);
+      if (!a) return { result: { message: 'This report has not been analysed yet. Use read_report to read it directly, or the patient can tap Analyse in Health Insights.' } };
+      return { result: { report: a.record?.test_name, date: a.report_date, escalation: a.escalation, escalation_text: a.escalation_text, summary: a.summary,
+          values: a.values.map((v: any) => ({ test: v.name, value: v.value_text, unit: v.unit, range: v.ref_text || [v.ref_low, v.ref_high], flag: v.flag, previous: v.previous })) },
+        sources: [{ kind: 'report', id: input.record_id, title: a.record?.test_name || 'Report', date: a.report_date || undefined } as any] };
     }
 
     case 'propose_consultation_summary': {
